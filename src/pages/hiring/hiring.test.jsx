@@ -120,10 +120,11 @@ describe('Hiring: who may open it', () => {
     expect(await screen.findByTestId('booking-row-b-1')).toBeInTheDocument();
   });
 
-  test('the bare address opens the Bookings tab', async () => {
+  test('the bare address opens the Jobs tab, and there is no Bookings tab', async () => {
     open('rep', '/hiring_agent');
-    expect(await screen.findByTestId('booking-row-b-1')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Bookings' })).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByTestId('job-row-j-1')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('link', { name: 'Bookings' })).not.toBeInTheDocument();
   });
 });
 
@@ -147,14 +148,32 @@ describe('Hiring: jobs', () => {
     expect(within(await screen.findByTestId('job-row-j-2')).getByText('No questions')).toBeInTheDocument();
   });
 
+  test('Create job stays off until the job has a title and a description', async () => {
+    const user = userEvent.setup();
+    open('tenant_admin', '/hiring_agent/jobs');
+    await user.click(await screen.findByRole('button', { name: /new job/i }));
+    const create = within(dialog()).getByRole('button', { name: 'Create job' });
+    expect(create).toBeDisabled();
+    await user.type(within(dialog()).getByLabelText(/job title/i), 'Data analyst');
+    expect(create).toBeDisabled();
+    await user.type(within(dialog()).getByLabelText(/job description/i), '   ');
+    expect(create).toBeDisabled();
+    await user.type(within(dialog()).getByLabelText(/job description/i), 'Analyse sales data.');
+    expect(create).toBeEnabled();
+    await user.clear(within(dialog()).getByLabelText(/job title/i));
+    expect(create).toBeDisabled();
+    expect(api.createHiringJob).not.toHaveBeenCalled();
+  });
+
   test('a new job goes straight on to its questions', async () => {
     api.getHiringJob.mockResolvedValue({ data: { id: 'j-3', title: 'Data analyst', questions: [] } });
     const user = userEvent.setup();
     open('tenant_admin', '/hiring_agent/jobs');
     await user.click(await screen.findByRole('button', { name: /new job/i }));
     await user.type(within(dialog()).getByLabelText(/job title/i), 'Data analyst');
+    await user.type(within(dialog()).getByLabelText(/job description/i), 'Analyse sales data.');
     await user.click(within(dialog()).getByRole('button', { name: 'Create job' }));
-    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst' });
+    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', jd_text: 'Analyse sales data.' });
     await user.type(await screen.findByLabelText('Question 1'), 'Why this role?');
     await user.click(within(dialog()).getByRole('button', { name: 'Save questions' }));
     expect(api.replaceHiringQuestions).toHaveBeenCalledWith('j-3', [{ text: 'Why this role?', section_key: null }]);
@@ -194,25 +213,72 @@ describe('Hiring: jobs', () => {
     await user.click(within(screen.getByTestId('job-row-j-2')).getByRole('button', { name: 'Reopen' }));
     expect(api.updateHiringJob).toHaveBeenCalledWith('j-2', { status: 'open' });
   });
+
+  test('clicking a job title lists that job’s candidates, each linking to their profile', async () => {
+    const user = userEvent.setup();
+    open('rep', '/hiring_agent/jobs');
+    const title = within(await screen.findByTestId('job-row-j-1')).getByRole('button', { name: /Backend engineer/ });
+    expect(title).toHaveAttribute('aria-expanded', 'false');
+    await user.click(title);
+    expect(api.listHiringCandidates).toHaveBeenLastCalledWith({ job_id: 'j-1', limit: 11 });
+    const panel = await screen.findByTestId('job-candidates-j-1');
+    expect(await within(panel).findByRole('link', { name: 'Ada Lovelace' }))
+      .toHaveAttribute('href', '/hiring_agent/candidates/c-1');
+    expect(within(panel).getByRole('link', { name: /Open in Candidates/ }))
+      .toHaveAttribute('href', '/hiring_agent/candidates?job=j-1');
+    await user.click(title);
+    expect(screen.queryByTestId('job-candidates-j-1')).not.toBeInTheDocument();
+  });
+
+  test('a job with no candidates says so', async () => {
+    const user = userEvent.setup();
+    api.listHiringCandidates.mockResolvedValue({ data: [] });
+    open('rep', '/hiring_agent/jobs');
+    await user.click(within(await screen.findByTestId('job-row-j-2')).getByRole('button', { name: /Designer/ }));
+    expect(await screen.findByText('No one has applied for this job yet.')).toBeInTheDocument();
+  });
+
+  test('the Candidates tab opened from a job is already filtered to it', async () => {
+    open('rep', '/hiring_agent/candidates?job=j-1');
+    await waitFor(() => expect(api.listHiringCandidates).toHaveBeenCalledWith({ job_id: 'j-1', limit: 50 }));
+  });
 });
 
 describe('Hiring: candidates', () => {
-  test('granted consent needs a source before anything is sent', async () => {
+  test('a new candidate is not asked for consent, and Add candidate waits for a first name, a phone and a job', async () => {
     const user = userEvent.setup();
     open('manager', '/hiring_agent/candidates');
     await user.click(await screen.findByRole('button', { name: /new candidate/i }));
     const form = within(dialog());
+    expect(form.queryByLabelText(/consent to be called/i)).not.toBeInTheDocument();
+    expect(form.queryByLabelText(/how consent was given/i)).not.toBeInTheDocument();
+    const add = form.getByRole('button', { name: 'Add candidate' });
+    expect(add).toBeDisabled();
     await user.type(form.getByLabelText(/first name/i), 'Grace');
+    expect(add).toBeDisabled();
     await user.type(form.getByLabelText(/phone number/i), '4155550102');
-    await user.selectOptions(form.getByLabelText(/consent to be called/i), 'granted');
-    await user.click(form.getByRole('button', { name: 'Add candidate' }));
-    expect(form.getByRole('alert')).toHaveTextContent(/how consent was given/i);
-    expect(api.createHiringCandidate).not.toHaveBeenCalled();
-    await user.type(form.getByLabelText(/how consent was given/i), 'verbal');
-    await user.click(form.getByRole('button', { name: 'Add candidate' }));
+    expect(add).toBeDisabled();
+    await waitFor(() => expect(within(form.getByLabelText(/^Job/)).getAllByRole('option').length).toBeGreaterThan(1));
+    await user.selectOptions(form.getByLabelText(/^Job/), 'j-1');
+    expect(add).toBeEnabled();
+    await user.click(add);
     expect(api.createHiringCandidate).toHaveBeenCalledWith({
-      first_name: 'Grace', last_name: null, phone_number: '4155550102', email: null, consent_status: 'granted',
-      consent_source: 'verbal' });
+      first_name: 'Grace', last_name: null, phone_number: '4155550102', email: null, consent_status: 'unknown',
+      consent_source: null, job_id: 'j-1' });
+  });
+
+  test('granted consent, recorded with Edit, needs a source before anything is sent', async () => {
+    const user = userEvent.setup();
+    open('tenant_admin', '/hiring_agent/candidates');
+    await user.click(within(await screen.findByTestId('candidate-row-c-2')).getByRole('button', { name: 'Edit' }));
+    const form = within(dialog());
+    await user.selectOptions(form.getByLabelText(/consent to be called/i), 'granted');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+    expect(form.getByRole('alert')).toHaveTextContent(/how consent was given/i);
+    expect(api.updateHiringCandidate).not.toHaveBeenCalled();
+    await user.type(form.getByLabelText(/how consent was given/i), 'verbal');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+    expect(api.updateHiringCandidate).toHaveBeenCalledWith('c-2', { consent_status: 'granted', consent_source: 'verbal' });
   });
 
   test('an edit sends only what changed', async () => {
@@ -373,10 +439,14 @@ describe('Hiring: the new booking dialog offers only the chosen job’s candidat
 describe('Hiring: job setup (description, weights, sections, screening questions)', () => {
   const WEIGHTS = { skills_match: 40, experience_match: 30, qualifications: 20, keyword_presence: 10 };
 
-  async function openNewJob(user) {
+  const JD = 'Analyse sales data.';
+
+  // A new job with its title and (unless `jd` is false) its description, both of which Create job waits for.
+  async function openNewJob(user, { jd = true } = {}) {
     open('tenant_admin', '/hiring_agent/jobs');
     await user.click(await screen.findByRole('button', { name: /new job/i }));
     await user.type(within(dialog()).getByLabelText(/job title/i), 'Data analyst');
+    if (jd) await user.type(within(dialog()).getByLabelText(/job description/i), JD);
     return within(dialog());
   }
 
@@ -391,7 +461,7 @@ describe('Hiring: job setup (description, weights, sections, screening questions
   test('a new job can carry its description', async () => {
     api.getHiringJob.mockResolvedValue({ data: { id: 'j-3', title: 'Data analyst', questions: [] } });
     const user = userEvent.setup();
-    const form = await openNewJob(user);
+    const form = await openNewJob(user, { jd: false });
     await user.type(form.getByLabelText(/job description/i), '  Analyse sales data with SQL.  ');
     await user.click(form.getByRole('button', { name: 'Create job' }));
     expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', jd_text: 'Analyse sales data with SQL.' });
@@ -414,7 +484,7 @@ describe('Hiring: job setup (description, weights, sections, screening questions
     expect(shown(form)).toEqual(WEIGHTS);
     expect(form.getByTestId('weights-total')).toHaveTextContent('Total: 100 of 100');
     await user.click(form.getByRole('button', { name: 'Create job' }));
-    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', resume_weights: WEIGHTS });
+    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', jd_text: JD, resume_weights: WEIGHTS });
   });
 
   test('the total is 100 after every keystroke, whatever is typed', async () => {
@@ -450,7 +520,7 @@ describe('Hiring: job setup (description, weights, sections, screening questions
     expect(shown(form)).toEqual({ skills_match: 0, experience_match: 34, qualifications: 33, keyword_presence: 33 });
     expect(form.getByTestId('weights-total')).toHaveTextContent('Total: 100 of 100');
     await user.click(form.getByRole('button', { name: 'Create job' }));
-    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', resume_weights: {
+    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', jd_text: JD, resume_weights: {
       skills_match: 0, experience_match: 34, qualifications: 33, keyword_presence: 33 } });
   });
 
@@ -464,7 +534,7 @@ describe('Hiring: job setup (description, weights, sections, screening questions
     expect(shown(form)).toEqual(equalWeights());
     expect(form.getByRole('button', { name: 'Equal weights' })).toBeDisabled();
     await user.click(form.getByRole('button', { name: 'Create job' }));
-    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst' });
+    expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', jd_text: JD });
   });
 
   test('after a reset, the next change adjusts all the others again', async () => {

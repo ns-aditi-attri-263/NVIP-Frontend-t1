@@ -22,9 +22,13 @@ const VOICE_TABS = {
 
 const titleCase = (segment) => segment.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
+// Pages whose own header carries the title (icon, large name, description): the bar leaves the name out there.
+const OWN_TITLE_PAGES = new Set(['/agents']);
+
 function crumbsFor(location) {
   const [section] = location.pathname.split('/').filter(Boolean);
   if (!section) return [];
+  if (OWN_TITLE_PAGES.has(location.pathname.replace(/\/+$/, ''))) return [];
   const crumbs = [SECTION_NAMES[section] || titleCase(section)];
   if (section === 'voice_agent') {
     const params = new URLSearchParams(location.search);
@@ -45,6 +49,8 @@ function useHideDuplicateHeading(barRef, crumbs) {
     if (!content) return undefined;
     const names = key.split('|').map(normalize).filter(Boolean);
     const isDuplicate = (h1) => {
+      // A page can keep its heading on purpose (data-keep-title), e.g. a header with an icon and a description.
+      if (h1.hasAttribute('data-keep-title')) return false;
       const text = normalize(h1.textContent);
       return !!text && names.some((name) => text === name || text.includes(name) || name.includes(text));
     };
@@ -70,13 +76,15 @@ export default function SidebarTopBar() {
   return (
     <div ref={barRef} className="nvw-topbar sticky top-0 z-30 flex h-14 items-center justify-between gap-3">
       <nav aria-label="Breadcrumb" className="min-w-0">
-        <ol className="flex min-w-0 items-center gap-1.5 text-sm">
+        <ol className="flex min-w-0 items-center gap-1.5 text-sm sm:text-[0.95rem]">
           {crumbs.map((crumb, i) => (
             <li key={crumb} className="flex min-w-0 items-center gap-1.5">
               {i > 0 && <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />}
               <span
                 aria-current={i === crumbs.length - 1 ? 'page' : undefined}
-                className={i === crumbs.length - 1 ? 'truncate font-semibold text-foreground' : 'truncate text-muted-foreground'}
+                className={i === crumbs.length - 1
+                  ? 'truncate font-display text-lg font-bold tracking-[-0.02em] text-foreground sm:text-[1.4rem]'
+                  : 'truncate text-muted-foreground'}
               >
                 {crumb}
               </span>
