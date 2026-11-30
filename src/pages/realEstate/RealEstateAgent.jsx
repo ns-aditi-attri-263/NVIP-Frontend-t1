@@ -8,8 +8,10 @@ import { listAvailableAgents } from '@/lib/api';
 import { useAuth } from '@/lib/AuthContext';
 import { PERMISSIONS } from '@/lib/rbac';
 import {
-  CALLS_PATH, KNOWLEDGE_BASE_PATH, NEW_CALL_PATH, NOT_AVAILABLE, REAL_ESTATE_AGENT_KEY, REAL_ESTATE_PATH,
+  BULK_PATH, CALLS_PATH, KNOWLEDGE_BASE_PATH, NEW_CALL_PATH, NOT_AVAILABLE, REAL_ESTATE_AGENT_KEY, REAL_ESTATE_PATH,
 } from '@/lib/realEstate';
+import BatchPage from './BatchPage';
+import BulkCallsTab from './BulkCallsTab';
 import CallPage from './CallPage';
 import CallsTab from './CallsTab';
 import KnowledgeBaseTab from './KnowledgeBaseTab';
@@ -32,9 +34,10 @@ function useRealEstateAvailable() {
 }
 
 /**
- * The Real Estate agent's screen: "New call" (name and phone number) for those who may place calls, "Calls" and
- * "Knowledge base" (the organisation's saved one, editable by those who may place calls) for everyone, and one page
- * per call (/real_estate_agent/calls/<id>).
+ * The Real Estate agent's screen: "New call" (name and phone number) for those who may place calls, "Bulk calls" (a
+ * file of leads called at once, uploaded by those who may place calls), "Calls" and "Knowledge base" (the
+ * organisation's saved one, editable by those who may place calls) for everyone, one page per call
+ * (/real_estate_agent/calls/<id>) and one per upload (/real_estate_agent/bulk/<id>).
  */
 export default function RealEstateAgentPage() {
   const { available, error, retry } = useRealEstateAvailable();
@@ -43,6 +46,7 @@ export default function RealEstateAgentPage() {
   const canCall = can(PERMISSIONS.REAL_ESTATE_CALL);
   const tabs = [
     ...(canCall ? [{ path: NEW_CALL_PATH, label: 'New call' }] : []),
+    { path: BULK_PATH, label: 'Bulk calls' },
     { path: CALLS_PATH, label: 'Calls' },
     { path: KNOWLEDGE_BASE_PATH, label: 'Knowledge base' },
   ];
@@ -83,6 +87,8 @@ export default function RealEstateAgentPage() {
               {canCall && <Route path="new" element={<NewCallTab />} />}
               <Route path="calls" element={<CallsTab />} />
               <Route path="calls/:callId" element={<CallPage />} />
+              <Route path="bulk" element={<BulkCallsTab />} />
+              <Route path="bulk/:batchId" element={<BatchPage />} />
               <Route path="knowledge-base" element={<KnowledgeBaseTab />} />
               <Route path="*" element={<Navigate to={canCall ? NEW_CALL_PATH : CALLS_PATH} replace />} />
             </Routes>

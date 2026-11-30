@@ -19,6 +19,9 @@ const LEAD_SCORE_FILES = [
   'components/prospecting/ProspectResultRow.js',
   'components/voice/VoiceCampaignDetail.js',
   'pages/Leads.js',
+  'components/realEstate/RealEstateBits.jsx',
+  'pages/realEstate/BatchPage.jsx',
+  'lib/realEstate.js',
 ];
 const read = (file) => fs.readFileSync(path.join(SRC, file), 'utf8');
 

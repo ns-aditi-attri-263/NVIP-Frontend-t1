@@ -354,6 +354,28 @@ export const listRealEstateKnowledgeBaseVersions = () => api.get(`${REAL_ESTATE}
 export const applyRealEstateKnowledgeBaseVersion = (version) => api.post(`${REAL_ESTATE}/knowledge-base/versions/${version}/use`);
 export const getRealEstateCallTranscript = (callId) => api.get(`${REAL_ESTATE}/calls/${callId}/transcript`);
 export const getRealEstateCallRecording = (callId) => api.get(`${REAL_ESTATE}/calls/${callId}/recording`);
+// Bulk calls (backend app/agents/real_estate/bulk.py). The intents a row may give: [{ code, label, effect }], effect
+// call | skip | general. The template is an Excel file (Name, Phone, Intent, Project) to save.
+export const listRealEstateBulkIntents = () => api.get(`${REAL_ESTATE}/bulk/intents`);
+export const downloadRealEstateBulkTemplate = () => api.get(`${REAL_ESTATE}/bulk/template`, { responseType: 'blob' });
+// Check an .xlsx or .csv; nothing is saved or dialled. { rows: [{ row, lead_name, phone_number, intent, project,
+// state: call | skipped | problem, code, message, warning }], to_call, skipped, problems, warnings, free_slots, limit,
+// calling_hours: { open, message, opens_at }, blocked, knowledge_base_version, can_start }.
+export const previewRealEstateBulkFile = (file) => {
+  const form = new FormData();
+  form.append('file', file);
+  return api.post(`${REAL_ESTATE}/bulk/preview`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+};
+// { file_name, idempotency_key, rows: the preview's rows to call }: every lead is called now. 201 started (the batch,
+// as GET), 200 that key's batch again, 409 hours closed / paused / not_enough_call_slots, 422 rows_not_callable.
+export const startRealEstateBatch = (data) => api.post(`${REAL_ESTATE}/bulk/batches`, data);
+export const listRealEstateBatches = (params) => api.get(`${REAL_ESTATE}/bulk/batches`, { params });
+// { id, file_name, created_at, lead_count, running, answered, not_answered, leads: [{ state, calls, call }] }.
+export const getRealEstateBatch = (id) => api.get(`${REAL_ESTATE}/bulk/batches/${id}`);
+// Call again by hand (nothing is retried on its own): one lead whose call was not answered, or every such lead of a
+// batch. { idempotency_key }; answers with the batch.
+export const callRealEstateLeadAgain = (callId, data) => api.post(`${REAL_ESTATE}/calls/${callId}/call-again`, data);
+export const callRealEstateBatchAgain = (batchId, data) => api.post(`${REAL_ESTATE}/bulk/batches/${batchId}/call-again`, data);
 // Users the caller may see (was /api/auth/users, which never existed).
 export const listUsers = () => authApi.get('/api/users', { params: { page_size: 100 } });
 

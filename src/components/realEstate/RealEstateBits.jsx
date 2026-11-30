@@ -1,9 +1,47 @@
 import { useState } from 'react';
+import TemperatureChip from '@/components/leads/TemperatureChip';
 import OpsButton from '@/components/ops/OpsButton';
 import { ErrorState } from '@/components/ops/States';
 import { errorMessage } from '@/hooks/useApiAction';
 import { getRealEstateCallRecording, getRealEstateCallTranscript } from '@/lib/api';
 import { NOT_AVAILABLE, isForbidden, isNotFound } from '@/lib/realEstate';
+
+/**
+ * A call's lead score (backend app/agents/real_estate/scoring.py): its temperature as the backend sends it and the
+ * number. A dash until the call ended, was answered and its analysis arrived.
+ */
+export function LeadScoreBadge({ score }) {
+  if (!score) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5" data-testid="lead-score">
+      <TemperatureChip display={{ label: score.temperature }} />
+      <span className="ops-num text-sm">{score.score}</span>
+    </span>
+  );
+}
+
+/** The score with the points that made it, on the call page. Nothing until the call can be scored. */
+export function LeadScorePanel({ score }) {
+  if (!score) return null;
+  return (
+    <section aria-label="Lead score" className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-semibold">Lead score</h3>
+        <LeadScoreBadge score={score} />
+      </div>
+      {score.reasons.length ? (
+        <ul className="space-y-1.5" aria-label="Why this score">
+          {score.reasons.map((reason) => (
+            <li key={reason.label} className="flex justify-between gap-3">
+              <span className="text-muted-foreground">{reason.label}</span>
+              <span className="ops-num">{`+${reason.points}`}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-muted-foreground">Nothing on the call raised the score.</p>}
+    </section>
+  );
+}
 
 /** A failed load. A 403 says why (not available, or no permission) and offers no retry. */
 export function RealEstateError({ error, onRetry }) {

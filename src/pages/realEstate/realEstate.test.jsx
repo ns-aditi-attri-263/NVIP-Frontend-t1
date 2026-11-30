@@ -17,6 +17,14 @@ jest.mock('@/lib/api', () => ({
   saveRealEstateKnowledgeBase: jest.fn(),
   listRealEstateKnowledgeBaseVersions: jest.fn(),
   applyRealEstateKnowledgeBaseVersion: jest.fn(),
+  listRealEstateBulkIntents: jest.fn(),
+  downloadRealEstateBulkTemplate: jest.fn(),
+  previewRealEstateBulkFile: jest.fn(),
+  startRealEstateBatch: jest.fn(),
+  listRealEstateBatches: jest.fn(),
+  getRealEstateBatch: jest.fn(),
+  callRealEstateLeadAgain: jest.fn(),
+  callRealEstateBatchAgain: jest.fn(),
 }));
 
 const AT = '2026-11-18T09:00:00Z';
@@ -34,8 +42,50 @@ const CALL = {
   site_visit: { label: 'Saturday, 22 November at 11 AM', start: '2026-11-22T11:00:00+05:30', executive_name: 'Ravi' },
 };
 
+const INTENTS = [
+  { code: 'PRICE_ENQUIRY', label: 'Price enquiry', effect: 'call' },
+  { code: 'COMPLAINT', label: 'Complaint', effect: 'call' },
+  { code: 'DO_NOT_CALL', label: 'Do not call', effect: 'skip' },
+  { code: 'UNIDENTIFIED_INTENT', label: 'Unidentified intent', effect: 'general' },
+];
+const PREVIEW = {
+  file_name: 'leads.xlsx', to_call: 2, skipped: 1, problems: 1, warnings: 1, free_slots: 5, limit: 10,
+  calling_hours: { open: true, message: null, opens_at: null }, blocked: null, knowledge_base_version: 3,
+  can_start: true,
+  rows: [
+    { row: 2, lead_name: 'Asha Rao', phone_number: '+919812345670', intent: 'PRICE_ENQUIRY', project: 'Palm Springs',
+      state: 'call', code: null, message: null, warning: null },
+    { row: 3, lead_name: 'Ravi', phone_number: '+919812345671', intent: null, project: 'Ocean Towers', state: 'call',
+      code: null, message: null, warning: 'This project is not in the saved knowledge base' },
+    { row: 4, lead_name: 'Meera', phone_number: '+919812345672', intent: 'DO_NOT_CALL', project: null,
+      state: 'skipped', code: 'DO_NOT_CALL', message: 'Skipped: Do not call', warning: null },
+    { row: 5, lead_name: 'Kabir', phone_number: '12', intent: null, project: null, state: 'problem',
+      code: 'invalid_phone', message: 'Not a valid phone number', warning: null },
+  ],
+};
+const BATCH_CALL = (id, name, extra = {}) => ({
+  ...CALL, id, lead_name: name, phone_number: `+91981234${id.length}${name.length}`, batch_id: 'b-1', intent: null,
+  project: null, site_visit: null, lead_facts: null, ...extra,
+});
+const BATCH = {
+  id: 'b-1', file_name: 'leads.xlsx', created_at: AT, created_by: 2, lead_count: 2, running: 0, answered: 1,
+  not_answered: 1,
+  leads: [
+    { state: 'answered', calls: 1, call: BATCH_CALL('c-1', 'Asha Rao', {
+      intent: 'PRICE_ENQUIRY', project: 'Palm Springs', lead_facts: { intent: 'COMPLAINT', site_visit_requested: false } }) },
+    { state: 'not_answered', calls: 2, call: BATCH_CALL('c-2', 'Ravi', { outcome: 'no_answer' }) },
+  ],
+};
+
 beforeEach(() => {
   jest.clearAllMocks();
+  api.listRealEstateBulkIntents.mockResolvedValue({ data: INTENTS });
+  api.previewRealEstateBulkFile.mockResolvedValue({ data: PREVIEW });
+  api.startRealEstateBatch.mockResolvedValue({ status: 201, data: BATCH });
+  api.listRealEstateBatches.mockResolvedValue({ data: [BATCH] });
+  api.getRealEstateBatch.mockResolvedValue({ data: BATCH });
+  api.callRealEstateLeadAgain.mockResolvedValue({ status: 201, data: BATCH });
+  api.callRealEstateBatchAgain.mockResolvedValue({ status: 201, data: BATCH });
   api.listAvailableAgents.mockResolvedValue({ data: [{ id: 'a-3', key: 'real_estate', name: 'Real Estate' }] });
   api.listRealEstateCalls.mockResolvedValue({ data: [CALL] });
   api.getRealEstateCall.mockResolvedValue({ data: CALL });
@@ -251,3 +301,142 @@ describe('Real Estate: the knowledge base tab', () => {
     expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
   });
 });
+
+
+describe('Real Estate: bulk calls', () => {
+  const BULK = '/real_estate_agent/bulk';
+  const FILE = () => new File(['name,phone'], 'leads.xlsx', {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+
+  test('a file is checked, then only the leads to call are sent with one key', async () => {
+    const user = userEvent.setup();
+    open('manager', BULK);
+    await user.upload(await screen.findByTestId('bulk-file'), FILE());
+    expect(await screen.findByTestId('bulk-summary')).toHaveTextContent('2 to call · 1 skipped · 1 cannot be called');
+    expect(screen.getByTestId('bulk-slots')).toHaveTextContent('Free call slots now: 5 of 10.');
+    expect(within(screen.getByTestId('preview-row-2')).getByText('Price enquiry')).toBeInTheDocument();
+    expect(within(screen.getByTestId('preview-row-3')).getByText('General call')).toBeInTheDocument();
+    expect(screen.getByTestId('preview-row-3')).toHaveTextContent('not in the saved knowledge base');
+    expect(screen.getByTestId('preview-row-5')).toHaveTextContent('Not a valid phone number');
+    expect(api.startRealEstateBatch).not.toHaveBeenCalled(); // nothing is called before the button
+    await user.click(screen.getByRole('button', { name: /Call 2 leads/ }));
+    await waitFor(() => expect(api.startRealEstateBatch).toHaveBeenCalledTimes(1));
+    const body = api.startRealEstateBatch.mock.calls[0][0];
+    expect(body.rows.map((row) => row.lead_name)).toEqual(['Asha Rao', 'Ravi']);
+    expect(body).toMatchObject({ file_name: 'leads.xlsx' });
+    expect(body.idempotency_key).toBeTruthy();
+    expect(await screen.findByTestId('batch-counts')).toHaveTextContent('2 leads');
+  });
+
+  test('outside calling hours the leads cannot be called', async () => {
+    const user = userEvent.setup();
+    api.previewRealEstateBulkFile.mockResolvedValue({ data: { ...PREVIEW, can_start: false,
+      calling_hours: { open: false, message: 'Outside your calling hours. Calls can be placed from 9 AM.', opens_at: AT } } });
+    open('tenant_admin', BULK);
+    await user.upload(await screen.findByTestId('bulk-file'), FILE());
+    expect(await screen.findByTestId('bulk-blocker')).toHaveTextContent('Outside your calling hours');
+    expect(screen.getByRole('button', { name: /Call 2 leads/ })).toBeDisabled();
+  });
+
+  test('more leads than free call slots are not called', async () => {
+    const user = userEvent.setup();
+    api.previewRealEstateBulkFile.mockResolvedValue({ data: { ...PREVIEW, free_slots: 1, can_start: false } });
+    open('tenant_admin', BULK);
+    await user.upload(await screen.findByTestId('bulk-file'), FILE());
+    expect(await screen.findByTestId('bulk-blocker')).toHaveTextContent('Only 1 call can start now');
+  });
+
+  test('a refused start lists the leads that can no longer be called', async () => {
+    const user = userEvent.setup();
+    api.startRealEstateBatch.mockRejectedValue({ response: { status: 422, data: { detail: {
+      code: 'rows_not_callable', message: 'Some leads can no longer be called.',
+      rows: [{ row: 3, code: 'do_not_call', message: 'This number is on your do-not-call list' }] } } } });
+    open('tenant_admin', BULK);
+    await user.upload(await screen.findByTestId('bulk-file'), FILE());
+    await user.click(await screen.findByRole('button', { name: /Call 2 leads/ }));
+    expect(await screen.findByText('Row 3: This number is on your do-not-call list')).toBeInTheDocument();
+  });
+
+  test('a rep sees the uploads but cannot upload', async () => {
+    open('rep', BULK);
+    expect(await screen.findByTestId('batch-row-b-1')).toHaveTextContent('leads.xlsx');
+    expect(screen.queryByTestId('bulk-file')).not.toBeInTheDocument();
+  });
+
+  test('a batch page calls again by hand only the leads not answered', async () => {
+    const user = userEvent.setup();
+    open('manager', `${BULK}/b-1`);
+    const asha = await screen.findByTestId('batch-lead-c-1');
+    expect(asha).toHaveTextContent('Price enquiry');
+    expect(asha).toHaveTextContent('Palm Springs');
+    expect(asha).toHaveTextContent('Complaint'); // what the lead turned out to want
+    expect(within(asha).queryByRole('button', { name: /Call again/ })).not.toBeInTheDocument();
+    const ravi = screen.getByTestId('batch-lead-c-2');
+    expect(ravi).toHaveTextContent('2 calls');
+    await user.click(within(ravi).getByRole('button', { name: /Call again/ }));
+    await waitFor(() => expect(api.callRealEstateLeadAgain).toHaveBeenCalledTimes(1));
+    expect(api.callRealEstateLeadAgain.mock.calls[0][0]).toBe('c-2');
+    await user.click(screen.getByRole('button', { name: /Call again: all not answered \(1\)/ }));
+    await waitFor(() => expect(api.callRealEstateBatchAgain).toHaveBeenCalledTimes(1));
+    expect(api.callRealEstateBatchAgain.mock.calls[0][0]).toBe('b-1');
+  });
+
+  test('a rep cannot call a batch lead again', async () => {
+    open('rep', `${BULK}/b-1`);
+    await screen.findByTestId('batch-lead-c-2');
+    expect(screen.queryByRole('button', { name: /Call again/ })).not.toBeInTheDocument();
+  });
+});
+
+
+describe('Real Estate: lead score', () => {
+  const SCORE = (score, temperature, reasons = []) => ({ score, temperature, version: 'real-estate-v1', reasons });
+
+  test('the calls list shows each call\'s score, and a dash before it is scored', async () => {
+    api.listRealEstateCalls.mockResolvedValue({ data: [
+      { ...CALL, lead_score: SCORE(85, 'HOT') },
+      { ...CALL, id: 'r-2', status: 'in_progress', outcome: null, site_visit: null, lead_score: null },
+    ] });
+    open('rep', '/real_estate_agent/calls');
+    const scored = await screen.findByTestId('call-row-r-1');
+    expect(within(scored).getByTestId('temperature-chip')).toHaveTextContent('HOT');
+    expect(within(scored).getByTestId('lead-score')).toHaveTextContent('85');
+    expect(within(screen.getByTestId('call-row-r-2')).queryByTestId('lead-score')).not.toBeInTheDocument();
+  });
+
+  test('the call page shows why the call scored what it did', async () => {
+    api.getRealEstateCall.mockResolvedValue({ data: { ...CALL, lead_score: SCORE(50, 'WARM', [
+      { label: 'Asked for a site visit', points: 30 }, { label: 'Talked for 2 minutes or more', points: 10 },
+      { label: 'Said the purpose', points: 10 }]) } });
+    open('rep', '/real_estate_agent/calls/r-1');
+    const panel = await screen.findByRole('region', { name: 'Lead score' });
+    expect(within(panel).getByTestId('temperature-chip')).toHaveTextContent('WARM');
+    const reasons = within(within(panel).getByRole('list', { name: 'Why this score' })).getAllByRole('listitem');
+    expect(reasons.map((item) => item.textContent)).toEqual([
+      'Asked for a site visit+30', 'Talked for 2 minutes or more+10', 'Said the purpose+10']);
+  });
+
+  test('no score panel before the call is scored', async () => {
+    open('rep', '/real_estate_agent/calls/r-1');
+    await screen.findByText('Asha Rao');
+    expect(screen.queryByRole('region', { name: 'Lead score' })).not.toBeInTheDocument();
+  });
+
+  test('an upload\'s leads can be filtered by temperature and put highest score first', async () => {
+    const user = userEvent.setup();
+    const lead = (id, name, score) => ({ state: 'answered', calls: 1, call: BATCH_CALL(id, name, { lead_score: score }) });
+    api.getRealEstateBatch.mockResolvedValue({ data: { ...BATCH, lead_count: 3, leads: [
+      lead('c-1', 'Asha Rao', SCORE(45, 'WARM')), lead('c-2', 'Ravi', null), lead('c-3', 'Meera', SCORE(90, 'HOT'))] } });
+    open('rep', '/real_estate_agent/bulk/b-1');
+    await screen.findByTestId('batch-lead-c-1');
+    const order = () => screen.getAllByTestId(/^batch-lead-/).map((row) => row.dataset.testid);
+    expect(order()).toEqual(['batch-lead-c-1', 'batch-lead-c-2', 'batch-lead-c-3']);
+    await user.selectOptions(screen.getByLabelText('Order'), 'score');
+    expect(order()).toEqual(['batch-lead-c-3', 'batch-lead-c-1', 'batch-lead-c-2']);
+    await user.selectOptions(screen.getByLabelText('Lead score'), 'HOT');
+    expect(order()).toEqual(['batch-lead-c-3']);
+    await user.selectOptions(screen.getByLabelText('Lead score'), 'not_scored');
+    expect(order()).toEqual(['batch-lead-c-2']);
+  });
+});
+
