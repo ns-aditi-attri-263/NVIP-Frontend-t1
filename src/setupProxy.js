@@ -15,7 +15,9 @@ const BACKEND = process.env.BACKEND_URL || 'http://localhost:8000';
 module.exports = function (app) {
   app.use(
     createProxyMiddleware(
-      ['/api', '/auth', '/vapi-webhook', '/voice-agent', '/audio', '/call-analysis', '/weights', '/executive-selection', '/config'],
+      // Not '/auth': the backend serves auth under /api/auth, and /auth/callback is a frontend page (the sign-up
+      // confirmation link lands there), which the proxy would otherwise send to the backend.
+      ['/api', '/vapi-webhook', '/voice-agent', '/audio', '/call-analysis', '/weights', '/executive-selection', '/config'],
       { target: BACKEND, changeOrigin: true }
     )
   );

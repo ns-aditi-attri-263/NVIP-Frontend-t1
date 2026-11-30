@@ -38,13 +38,15 @@ const voiceApi = http;
 const api = http;
 const reportApi = http;
 
+const ANONYMOUS_AUTH = /\/api\/auth\/(login|self-service\/|supabase\/exchange)/;
+
 const isValidToken = (token) => Boolean(token) && token !== 'undefined' && token !== 'null';
 
 const _addAuthInterceptor = (instance) => {
   instance.interceptors.request.use((config) => {
     const token = localStorage.getItem('estateops_token');
-    // Only login is anonymous; creating a user (/auth/register) needs the creator's token.
-    const isLogin = config.url?.includes('/auth/login');
+    // Sign-in and self-service sign-up are anonymous; creating a user (/auth/register) needs the creator's token.
+    const isLogin = ANONYMOUS_AUTH.test(config.url || '');
     if (!isLogin && isValidToken(token)) {
       config.headers.Authorization = `Bearer ${token}`;
     } else if (config.headers.Authorization && (isLogin || !config._explicitToken)) {
@@ -89,6 +91,13 @@ _addAuthInterceptor(http);
 // ── Auth ──
 export const authLogin = (data) => authApi.post('/api/auth/login', data);
 export const authRegister = (data) => authApi.post('/api/auth/register', data);
+// Public: the login mode and whether companies can sign themselves up → { login_mode, signup_enabled }.
+export const getLoginConfig = () => authApi.get('/api/auth/login-config');
+// Self-service sign-up (Supabase): a confirmed identity's token and the company's details → a session for its first
+// Tenant Admin. Idempotent per identity. Later Supabase sessions sign in through the exchange.
+export const completeSelfServiceSignup = (data) => authApi.post('/api/auth/self-service/complete', data);
+export const exchangeSupabaseSession = (supabaseAccessToken) =>
+  authApi.post('/api/auth/supabase/exchange', { supabase_access_token: supabaseAccessToken });
 // The logged-in user: role, tenant, team, permissions, creatable_roles, must_change_password.
 export const getMe = () => authApi.get('/api/auth/me');
 export const changePassword = (currentPassword, newPassword) =>

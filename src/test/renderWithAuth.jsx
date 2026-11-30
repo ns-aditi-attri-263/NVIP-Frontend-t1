@@ -14,7 +14,7 @@ export const USERS = {
 export function authValue(user, overrides = {}) {
   return {
     user, token: user ? 'token' : null, loading: false, role: user?.role || null,
-    login: jest.fn(), register: jest.fn(), logout: jest.fn(), refreshMe: jest.fn(), changePassword: jest.fn(),
+    login: jest.fn(), completeSignup: jest.fn(), signInWithSupabase: jest.fn(), logout: jest.fn(), refreshMe: jest.fn(), changePassword: jest.fn(),
     hasRole: (...roles) => Boolean(user) && roles.includes(user.role),
     can: (perm) => hasPermission(user, perm),
     creatableRoles: creatableRoles(user),
