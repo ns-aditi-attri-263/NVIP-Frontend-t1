@@ -37,14 +37,24 @@ function Pill({ tone = 'neutral', title, dot = true, testId, children }) {
   );
 }
 
-/** One fact about a job, with its label, on the row's second line. */
-function Fact({ icon: Icon, label, children }) {
-  return (
-    <span className="inline-flex h-6 items-center gap-1.5">
+/**
+ * One fact about a job, with its label, on the row's second line. With `onClick` it also opens what it counts
+ * (the question sets), as a quiet link rather than a button, so the row stays uncluttered.
+ */
+function Fact({ icon: Icon, label, onClick, actionLabel, title, children }) {
+  const inner = (
+    <>
       <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="text-muted-foreground">{label}</span>
+      <span className={`text-muted-foreground ${onClick ? 'underline-offset-4 group-hover:text-[color:var(--ops-accent-ink)] group-hover:underline' : ''}`}>{label}</span>
       {children}
-    </span>
+    </>
+  );
+  if (!onClick) return <span className="inline-flex h-6 items-center gap-1.5">{inner}</span>;
+  return (
+    <button type="button" onClick={onClick} aria-label={actionLabel} title={title}
+      className="group inline-flex h-6 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ops-accent)]">
+      {inner}
+    </button>
   );
 }
 
@@ -132,12 +142,14 @@ function JobRow({ job, canManage, toggling, expanded, onExpand, onQuestions, onS
                 ? <Pill tone="good">Added</Pill>
                 : <Pill tone="neutral" title="Resumes can only be scored against a job description">No JD</Pill>}
             </Fact>
-            <Fact icon={ListChecks} label="Intake questions">
+            <Fact icon={ListChecks} label="Intake questions" onClick={onQuestions}
+              actionLabel={canManage ? 'Edit questions' : 'View questions'} title={canManage ? 'Edit intake questions' : 'View intake questions'}>
               {job.question_count
                 ? <Pill dot={false}><span className="ops-num">{job.question_count}</span></Pill>
                 : <Pill tone="warn" title="A job needs at least one question before calls">No questions</Pill>}
             </Fact>
-            <Fact icon={MessagesSquare} label="Screening">
+            <Fact icon={MessagesSquare} label="Screening" onClick={onScreening}
+              actionLabel={canManage ? 'Screening questions' : 'View screening'} title={canManage ? 'Edit screening questions' : 'View screening questions'}>
               {job.screening_question_count
                 ? <Pill dot={false} testId={`screening-count-${job.id}`}><span className="ops-num">{job.screening_question_count}</span></Pill>
                 : <Pill dot={false}>None</Pill>}
@@ -151,19 +163,11 @@ function JobRow({ job, canManage, toggling, expanded, onExpand, onQuestions, onS
         <span className="hidden w-20 shrink-0 lg:flex" data-testid={`job-status-${job.id}`}>
           <Pill tone={state.tone}>{state.label}</Pill>
         </span>
-        {/* Short labels on the row; the full name is what the button is called (and its tooltip). */}
-        <OpsButton size="sm" onClick={onQuestions}
-          aria-label={canManage ? 'Edit questions' : 'View questions'} title={canManage ? 'Edit intake questions' : 'View intake questions'}>
-          <ListChecks className="h-3.5 w-3.5" aria-hidden="true" /> Questions
-        </OpsButton>
-        <OpsButton size="sm" onClick={onScreening}
-          aria-label={canManage ? 'Screening questions' : 'View screening'} title={canManage ? 'Edit screening questions' : 'View screening questions'}>
-          <MessagesSquare className="h-3.5 w-3.5" aria-hidden="true" /> Screening
-        </OpsButton>
+        {/* The questions live in Edit (and in New job); the counts above open them too. */}
         {canManage && (
           <>
-            <OpsButton size="sm" variant="quiet" onClick={onEdit} aria-label="Edit job" title="Edit job">
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /><span className="lg:sr-only">Edit</span>
+            <OpsButton size="sm" onClick={onEdit} aria-label="Edit job" title="Edit the job, its scoring and its questions">
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
             </OpsButton>
             {/* One width for Close and Reopen, so the status column above stays in line on every row. */}
             <OpsButton size="sm" variant="quiet" busy={toggling} onClick={onToggle} className="lg:w-[4.75rem] lg:justify-center"
@@ -204,10 +208,8 @@ export default function JobsTab() {
     return !jobs || !q ? jobs : jobs.filter((job) => job.title.toLowerCase().includes(q));
   }, [jobs, query]);
 
-  const saved = (job, created) => {
-    reload();
-    if (created) setQuestionsOf(job);
-  };
+  // A new job's questions are added in the same dialog, which stays open after Create job.
+  const saved = () => reload();
 
   return (
     <section className="space-y-4" aria-label="Jobs">

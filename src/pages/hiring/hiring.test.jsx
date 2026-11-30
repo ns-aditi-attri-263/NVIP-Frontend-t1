@@ -165,18 +165,40 @@ describe('Hiring: jobs', () => {
     expect(api.createHiringJob).not.toHaveBeenCalled();
   });
 
-  test('a new job goes straight on to its questions', async () => {
+  test('a new job stays open after Create job, and its questions are added in the same dialog', async () => {
     api.getHiringJob.mockResolvedValue({ data: { id: 'j-3', title: 'Data analyst', questions: [] } });
     const user = userEvent.setup();
     open('tenant_admin', '/hiring_agent/jobs');
     await user.click(await screen.findByRole('button', { name: /new job/i }));
+    // Before the job exists, its question sets are shown but off.
+    const sets = within(within(dialog()).getByTestId('job-questions'));
+    expect(sets.getByRole('button', { name: 'Edit questions' })).toBeDisabled();
+    expect(sets.getByRole('button', { name: 'Screening questions' })).toBeDisabled();
     await user.type(within(dialog()).getByLabelText(/job title/i), 'Data analyst');
     await user.type(within(dialog()).getByLabelText(/job description/i), 'Analyse sales data.');
     await user.click(within(dialog()).getByRole('button', { name: 'Create job' }));
     expect(api.createHiringJob).toHaveBeenCalledWith({ title: 'Data analyst', jd_text: 'Analyse sales data.' });
+    expect(await within(dialog()).findByText(/job created/i)).toBeInTheDocument();
+    expect(within(dialog()).getByRole('button', { name: 'Screening questions' })).toBeEnabled();
+    await user.click(within(dialog()).getByRole('button', { name: 'Edit questions' }));
     await user.type(await screen.findByLabelText('Question 1'), 'Why this role?');
     await user.click(within(dialog()).getByRole('button', { name: 'Save questions' }));
     expect(api.replaceHiringQuestions).toHaveBeenCalledWith('j-3', [{ text: 'Why this role?', section_key: null }]);
+  });
+
+  test('Edit job holds the job’s intake and screening questions, with their counts', async () => {
+    api.getHiringJob.mockResolvedValue({ data: { ...JOBS[0], jd_text: 'Build APIs.', questions: QUESTIONS,
+      screening_questions: [{ id: 's-1', position: 1, question_text: 'Walk me through a project.', source: 'manual' }] } });
+    const user = userEvent.setup();
+    open('manager', '/hiring_agent/jobs');
+    const row = await screen.findByTestId('job-row-j-1');
+    expect(within(row).queryByText('Questions', { selector: 'button' })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Edit job' }));
+    const sets = within(await within(dialog()).findByTestId('job-questions'));
+    expect(await sets.findByText(`${QUESTIONS.length} questions`)).toBeInTheDocument();
+    expect(sets.getByText('1 question')).toBeInTheDocument();
+    await user.click(sets.getByRole('button', { name: 'Screening questions' }));
+    expect(await screen.findByRole('heading', { name: /edit screening questions/i })).toBeInTheDocument();
   });
 
   test('an empty question is refused before sending, and the saved order is the order shown', async () => {

@@ -115,6 +115,19 @@ describe('Real Estate: who may open it', () => {
     expect(await screen.findByLabelText(/Lead's name/)).toBeInTheDocument();
   });
 
+  test('New call holds single and bulk calls in one tab, with a switch between them', async () => {
+    const user = userEvent.setup();
+    open('tenant_admin');
+    await screen.findByLabelText(/Lead's name/);
+    const tabs = within(screen.getByRole('navigation', { name: 'Real Estate' }));
+    expect(tabs.queryByRole('link', { name: 'Bulk calls' })).not.toBeInTheDocument();
+    const modes = within(screen.getByRole('navigation', { name: 'How to call' }));
+    expect(modes.getByRole('link', { name: 'Single call' })).toHaveAttribute('aria-current', 'page');
+    await user.click(modes.getByRole('link', { name: 'Bulk calls' }));
+    expect(await screen.findByTestId('bulk-file')).toBeInTheDocument();
+    expect(tabs.getByRole('link', { name: 'New call' })).toHaveAttribute('aria-current', 'page');
+  });
+
   test('a rep reads the calls but has no New call', async () => {
     open('rep');
     expect(await screen.findByTestId('call-row-r-1')).toHaveTextContent('Asha Rao');
