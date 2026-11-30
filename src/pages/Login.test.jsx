@@ -8,6 +8,13 @@ jest.mock('@/components/marketing/HeroWave3D', () => () => null);
 jest.mock('@/components/marketing/ProductVisuals', () => ({ VoiceCard: () => null }));
 jest.mock('@/components/shared/HelperCharacter', () => () => null);
 jest.mock('@/components/shared/ThemeToggle', () => () => null);
+jest.mock('@/lib/api', () => ({ getLoginConfig: jest.fn(() => new Promise(() => {})) }));
+jest.mock('@/lib/supabaseAuth', () => ({
+  ...jest.requireActual('@/lib/supabaseAuth'),
+  supabaseConfigured: jest.fn(() => false),
+  signInWithPassword: jest.fn(),
+  holdAccessToken: jest.fn(),
+}));
 
 it('shows the sign-in form', () => {
   renderWithAuth(<LoginPage />, { path: '/login' });
@@ -102,5 +109,33 @@ describe('two-factor sign-in for a Super Admin', () => {
     fireEvent.change(await screen.findByLabelText('Authentication code'), { target: { value: '123456' } });
     fireEvent.click(screen.getByTestId('login-mfa-submit'));
     expect(await screen.findByTestId('login-password-input')).toBeInTheDocument();
+  });
+});
+
+describe('self-service sign-up', () => {
+  const api = jest.requireMock('@/lib/api');
+  const supabase = jest.requireMock('@/lib/supabaseAuth');
+  beforeEach(() => {
+    supabase.supabaseConfigured.mockReturnValue(true);
+    api.getLoginConfig.mockReturnValue(new Promise(() => {}));
+  });
+
+  it('finishes an interrupted sign-up instead of failing the sign-in', async () => {
+    supabase.signInWithPassword.mockResolvedValue('sb-token');
+    const login = jest.fn().mockRejectedValue({ response: { status: 409, data: { detail: { code: 'ONBOARDING_REQUIRED' } } } });
+    const routes = [<Route key="cb" path="/auth/callback" element={<div>callback-page</div>} />];
+    renderWithAuth(<LoginPage />, { path: '/login', auth: { login }, routes });
+    fireEvent.change(screen.getByTestId('login-email-input'), { target: { value: 'Owner@Acme.co' } });
+    fireEvent.change(screen.getByTestId('login-password-input'), { target: { value: 'typed-by-the-person' } });
+    fireEvent.click(screen.getByTestId('login-submit-btn'));
+    expect(await screen.findByText('callback-page')).toBeInTheDocument();
+    expect(supabase.signInWithPassword).toHaveBeenCalledWith('owner@acme.co', 'typed-by-the-person');
+    expect(supabase.holdAccessToken).toHaveBeenCalledWith('sb-token');
+  });
+
+  it('links to sign-up only when it is open', async () => {
+    api.getLoginConfig.mockResolvedValue({ data: { login_mode: 'hybrid', signup_enabled: true } });
+    renderWithAuth(<LoginPage />, { path: '/login' });
+    expect(await screen.findByTestId('login-signup-link')).toHaveAttribute('href', '/register');
   });
 });
