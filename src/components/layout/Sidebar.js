@@ -2,7 +2,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Sparkles,  PhoneCall, Inbox as InboxIcon, CalendarClock, Package,
   Layers, Phone, Mic, UploadCloud, Megaphone, ClipboardCheck, Bot,
-  ChevronDown, ChevronLeft, ChevronRight, Settings, LogOut, GitCompareArrows, ShieldCheck, Crown, BarChart3,
+  ChevronDown, ChevronRight, Settings, LogOut, GitCompareArrows, ShieldCheck, Crown, BarChart3,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -199,9 +199,16 @@ export function Sidebar() {
             title={collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'}
             aria-expanded={!collapsed}
             onClick={() => setCollapsed((v) => !v)}
-            className="nvw-collapse absolute -right-3.5 top-1/2 z-30 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full"
+            className="nvw-collapse absolute -right-[1.15rem] top-1/2 z-30 grid h-7 w-9 -translate-y-1/2 place-items-center rounded-full"
           >
-            <ChevronLeft className={cn('h-4 w-4 transition-transform duration-200', collapsed && 'rotate-180')} aria-hidden="true" />
+            {/* Three chevrons, strongest first, pointing the way the sidebar moves (left to collapse, right to open). */}
+            <svg viewBox="0 0 24 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"
+              strokeLinejoin="round" aria-hidden="true"
+              className={cn('nvw-chevrons h-3.5 w-[1.35rem] transition-transform duration-200', collapsed && 'rotate-180')}>
+              <path className="nvw-chev nvw-chev-1" d="M8 3 3 8l5 5" />
+              <path className="nvw-chev nvw-chev-2" d="M14 3 9 8l5 5" />
+              <path className="nvw-chev nvw-chev-3" d="M20 3l-5 5 5 5" />
+            </svg>
           </button>
         </div>
 
