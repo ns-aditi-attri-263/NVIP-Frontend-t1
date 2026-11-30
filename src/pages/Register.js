@@ -1,195 +1,288 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, ArrowLeft, Check, TrendingUp, PhoneCall } from 'lucide-react';
+import { ArrowRight, CircleAlert, Info, Mail, MailCheck, RefreshCw, WifiOff } from 'lucide-react';
 import { toast } from 'sonner';
+import AuthLayout, {
+  CardHeading, IconField, Notice, Spinner, fieldClass, linkButton, linkClass, primaryButton, secondaryButton,
+} from '@/components/auth/AuthLayout';
+import { cn } from '@/lib/utils';
+import { CompanyDetailsFields, PasswordChecklist, PasswordField } from '@/components/auth/SignupFields';
+import useCooldown from '@/hooks/useCooldown';
+import useSignupAvailability from '@/hooks/useSignupAvailability';
 import { useAuth } from '@/lib/AuthContext';
-import HeroWave3D from '@/components/marketing/HeroWave3D';
+import { homePath } from '@/lib/rbac';
+import {
+  DEFAULT_TIMEZONE, browserTimeZone, clearPendingSignup, detailsErrors, passwordMeetsPolicy, readPendingSignup,
+  savePendingSignup, signupMetadata, validEmail,
+} from '@/lib/signup';
+import {
+  describeSupabaseError, holdAccessToken, resendConfirmation, signUp, verifyEmailCode,
+} from '@/lib/supabaseAuth';
 
-const BENEFITS = [
-  'Score every call on quality and outcome',
-  'Launch autonomous voice-agent campaigns',
-  'One workspace for your whole team',
-];
+// Supabase sends 6 digits by default; a project can choose up to 10.
+const CODE = /^\d{6,10}$/;
 
-const PRODUCTS = [
-  { icon: TrendingUp, name: 'Executive Report', text: 'Call-quality analysis and executive reporting for managers.' },
-  { icon: PhoneCall,  name: 'Voice Agent',      text: 'Autonomous AI voice agent that calls and qualifies leads.' },
-];
+const RESEND_COOLDOWN_S = 60;
 
+const emptyForm = () => ({
+  adminName: '', email: '', organizationName: '', timezone: browserTimeZone() || DEFAULT_TIMEZONE,
+  password: '', confirm: '',
+});
+
+// The order fields are checked (and focused) in.
+const FIELD_ORDER = ['adminName', 'email', 'organizationName', 'timezone', 'password', 'confirm'];
+const FIELD_IDS = {
+  adminName: 'register-name', email: 'register-email', organizationName: 'register-company',
+  timezone: 'register-timezone', password: 'register-password', confirm: 'register-confirm',
+};
+
+function formErrors(form) {
+  const errors = detailsErrors(form);
+  if (!validEmail(form.email)) errors.email = 'Enter a valid work email.';
+  if (!passwordMeetsPolicy(form.password)) errors.password = 'Your password doesn\'t meet all the requirements yet.';
+  if (!form.confirm) errors.confirm = 'Enter your password again.';
+  else if (form.confirm !== form.password) errors.confirm = 'The passwords don\'t match.';
+  return errors;
+}
+
+/**
+ * Public: a company signs itself up. The person creates a Supabase identity (with the company's details on it),
+ * confirms their email, and /auth/callback creates the company and signs them in as its Tenant Admin.
+ */
 export default function RegisterPage() {
-  const { register } = useAuth();
+  const { user, token } = useAuth();
   const navigate = useNavigate();
-  const [name,         setName]         = useState('');
-  const [email,        setEmail]        = useState('');
-  const [password,     setPassword]     = useState('');
-  const [role,         setRole]         = useState('agent');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading,      setLoading]      = useState(false);
-  const [visible,      setVisible]      = useState(false);
+  const availability = useSignupAvailability();
+  const [form, setForm] = useState(emptyForm);
+  const [errors, setErrors] = useState({});
+  const [formError, setFormError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  // { email, organizationName } once the confirmation email is on its way (kept for this tab across reloads).
+  const [sent, setSent] = useState(readPendingSignup);
+  const [resending, setResending] = useState(false);
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState(null);
+  const [verifying, setVerifying] = useState(false);
+  const [cooldown, startCooldown] = useCooldown(RESEND_COOLDOWN_S);
 
-  useEffect(() => { const t = setTimeout(() => setVisible(true), 60); return () => clearTimeout(t); }, []);
+  useEffect(() => { if (user || token) navigate(homePath(user), { replace: true }); }, [user, token, navigate]);
+  // Straight to the code box once the email is on its way.
+  useEffect(() => { if (sent) document.getElementById('register-code')?.focus(); }, [sent]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!name || !email || !password) { toast.error('Please fill in all fields'); return; }
-    if (password.length < 6) { toast.error('Password must be at least 6 characters'); return; }
-    setLoading(true);
+  const update = (field, value) => {
+    setForm((f) => ({ ...f, [field]: value }));
+    // Clear a field's error as soon as it's edited (a new password also clears the confirmation's); the rest stay
+    // until the next submit.
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next[field];
+      if (field === 'password') delete next.confirm;
+      return next;
+    });
+    setFormError(null);
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const found = formErrors(form);
+    setErrors(found);
+    setFormError(null);
+    const first = FIELD_ORDER.find((field) => found[field]);
+    if (first) {
+      document.getElementById(FIELD_IDS[first])?.focus();
+      return;
+    }
+    setSubmitting(true);
+    const email = form.email.trim().toLowerCase();
     try {
-      await register(name, email, password, role);
-      toast.success('Account created successfully!');
-      navigate('/dashboard');
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Registration failed. Please try again.');
+      const result = await signUp({ email, password: form.password, metadata: signupMetadata(form) });
+      if (result.alreadyRegistered) {
+        setErrors({ email: 'An account with this email already exists. Sign in instead.' });
+        document.getElementById(FIELD_IDS.email)?.focus();
+        return;
+      }
+      if (result.accessToken) {
+        // This Supabase project confirms emails automatically: finish now.
+        holdAccessToken(result.accessToken);
+        navigate('/auth/callback', { replace: true });
+        return;
+      }
+      const pending = { email, organizationName: form.organizationName.trim() };
+      savePendingSignup(pending);
+      setSent(pending);
+      startCooldown();
+    } catch (error) {
+      if (error.code === 'weak_password') setErrors({ password: describeSupabaseError(error) });
+      else if (error.code === 'email_address_invalid') setErrors({ email: describeSupabaseError(error) });
+      else if (error.code === 'user_already_exists' || error.code === 'email_exists') {
+        setErrors({ email: 'An account with this email already exists. Sign in instead.' });
+      } else setFormError(describeSupabaseError(error, 'We couldn\'t create your account. Please try again.'));
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
-  const inputBase = { border: '1.5px solid var(--line)', background: '#fff', color: 'var(--ink)' };
-  const onFocus = e => { e.target.style.border = '1.5px solid var(--pine)'; e.target.style.boxShadow = '0 0 0 3px rgba(49,63,128,0.12)'; };
-  const onBlur  = e => { e.target.style.border = '1.5px solid var(--line)'; e.target.style.boxShadow = 'none'; };
+  const resend = async () => {
+    setResending(true);
+    try {
+      await resendConfirmation(sent.email);
+      toast.success('Confirmation email sent again.');
+      startCooldown();
+    } catch (error) {
+      toast.error(describeSupabaseError(error, 'We couldn\'t resend the email. Try again in a minute.'));
+    } finally {
+      setResending(false);
+    }
+  };
 
-  const strength = password.length === 0 ? 0 : password.length < 6 ? 1 : password.length < 10 ? 2 : password.length < 14 ? 3 : 4;
-  const strengthColors = ['#e2e8f0', '#ef4444', '#f59e0b', '#6D7BF0', '#10b981'];
+  /** The code from the email confirms the address; /auth/callback then creates the workspace. */
+  const verifyCode = async (event) => {
+    event.preventDefault();
+    const digits = code.replace(/\s+/g, '');
+    if (!CODE.test(digits)) { setCodeError('Enter the code from the email.'); return; }
+    setVerifying(true);
+    setCodeError(null);
+    try {
+      holdAccessToken(await verifyEmailCode(sent.email, digits));
+      navigate('/auth/callback', { replace: true });
+    } catch (error) {
+      setCodeError(error.code === 'otp_expired' || error.status === 403
+        ? 'That code is wrong or has expired. Check it, or resend the email for a new one.'
+        : describeSupabaseError(error, 'We couldn\'t check the code. Please try again.'));
+      setVerifying(false);
+    }
+  };
 
-  return (
-    <div className="mk min-h-screen flex bg-[var(--paper)]">
-      {/* Left Form Panel */}
-      <div className="w-full lg:w-1/2 flex flex-col justify-center px-6 sm:px-8 md:px-14 lg:px-20 py-10 min-h-screen overflow-y-auto bg-[var(--paper)]">
-        <Link to="/" className="flex items-center gap-2 mb-10 text-sm group w-fit text-[var(--mist)] hover:text-[var(--pine)] transition-colors"
-          style={{ opacity: visible ? 1 : 0, transform: visible ? 'translateY(0)' : 'translateY(-10px)', transition: 'opacity 0.4s, transform 0.4s' }}>
-          <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-1" />
-          Back to Home
-        </Link>
+  const startOver = () => {
+    clearPendingSignup();
+    setSent(null);
+    setForm((f) => ({ ...f, email: sent?.email || f.email, password: '', confirm: '' }));
+  };
 
-        <div className="max-w-sm w-full mx-auto"
-          style={{ opacity: visible ? 1 : 0, transform: visible ? 'translateY(0)' : 'translateY(20px)', transition: 'opacity 0.5s ease 0.05s, transform 0.5s ease 0.05s' }}>
-
-          {/* Brand */}
-          <div className="mb-8 flex flex-col leading-none">
-            <span className="mk-display text-3xl font-semibold text-[var(--ink)]">Mahima</span>
-            <span className="mk-eyebrow mt-1.5 text-[var(--pine)]">AI Sales Platform</span>
+  // ── Check your inbox ──
+  if (sent) {
+    return (
+      <AuthLayout compactMobile>
+        <div className="space-y-6" data-testid="register-sent">
+          <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--l-tile)] text-[var(--l-orange-text)] ring-1 ring-inset ring-[rgba(254,119,37,0.2)]">
+            <MailCheck className="h-6 w-6" aria-hidden="true" />
+          </span>
+          <div>
+            <h1 className="text-[1.65rem] font-semibold leading-tight tracking-[-0.03em] sm:text-[1.8rem]">
+              Check your inbox
+            </h1>
+            <p className="mt-1.5 text-[0.95rem] leading-relaxed text-[var(--l-muted)]">
+              We emailed a confirmation code to <strong className="font-semibold text-[var(--l-ink)] break-all">{sent.email}</strong>.
+              Enter it below to finish setting up{sent.organizationName ? <> <strong className="font-semibold text-[var(--l-ink)]">{sent.organizationName}</strong></> : ' your workspace'}.
+            </p>
           </div>
-
-          <h1 className="mk-display text-3xl font-semibold mb-2 text-[var(--ink)]">Create your account</h1>
-          <p className="mb-8 text-sm text-[var(--mist)]">Get your team on Executive Report and Voice Agent.</p>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="reg-name" className="block text-sm font-semibold text-[var(--ink)]">Full Name</label>
-              <input id="reg-name" type="text" placeholder="John Smith" value={name}
-                onChange={e => setName(e.target.value)}
-                className="w-full h-12 px-4 rounded-xl text-sm outline-none transition-all duration-200"
-                style={inputBase} onFocus={onFocus} onBlur={onBlur} data-testid="register-name-input" required />
+          <form onSubmit={verifyCode} noValidate className="space-y-4" data-testid="register-code-form">
+            <div className="space-y-2">
+              <label htmlFor="register-code" className="block text-[0.85rem] font-medium">Confirmation code</label>
+              <input id="register-code" value={code} autoComplete="one-time-code" inputMode="numeric"
+                maxLength={12} placeholder="Enter code" disabled={verifying}
+                onChange={(e) => { setCode(e.target.value.replace(/[^\d\s]/g, '')); setCodeError(null); }}
+                aria-invalid={codeError ? true : undefined} aria-describedby={codeError ? 'register-code-error' : undefined}
+                className={cn(fieldClass, 'pl-4 text-center font-mono text-xl tracking-[0.4em] placeholder:font-sans placeholder:text-[0.95rem] placeholder:tracking-normal')}
+                data-testid="register-code-input" />
+              {codeError && <p id="register-code-error" role="alert" className="text-[0.82rem] text-red-500">{codeError}</p>}
             </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="reg-email" className="block text-sm font-semibold text-[var(--ink)]">Work Email</label>
-              <input id="reg-email" type="email" placeholder="you@company.com" value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full h-12 px-4 rounded-xl text-sm outline-none transition-all duration-200"
-                style={inputBase} onFocus={onFocus} onBlur={onBlur} data-testid="register-email-input" required />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="reg-password" className="block text-sm font-semibold text-[var(--ink)]">Password</label>
-              <div className="relative">
-                <input id="reg-password" type={showPassword ? 'text' : 'password'} placeholder="Min. 6 characters" value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  className="no-native-reveal w-full h-12 px-4 pr-12 rounded-xl text-sm outline-none transition-all duration-200"
-                  style={inputBase} onFocus={onFocus} onBlur={onBlur} data-testid="register-password-input" required />
-                <button type="button" onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--mist)] hover:text-[var(--ink)] transition-colors" tabIndex={-1}>
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {password.length > 0 && (
-                <div className="flex gap-1 mt-1.5">
-                  {[1,2,3,4].map(n => (
-                    <div key={n} className="h-1 flex-1 rounded-full transition-all duration-300"
-                      style={{ background: strength >= n ? strengthColors[strength] : '#e2e8f0' }} />
-                  ))}
-                </div>
+            <button type="submit" disabled={verifying || !code.trim()} className={primaryButton} data-testid="register-code-submit">
+              {verifying ? <><Spinner /> Checking…</> : (
+                <>Verify and continue <ArrowRight className="h-[18px] w-[18px] transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" /></>
               )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="reg-role" className="block text-sm font-semibold text-[var(--ink)]">Role</label>
-              <select id="reg-role" value={role} onChange={e => setRole(e.target.value)}
-                className="w-full h-12 px-4 rounded-xl text-sm outline-none transition-all duration-200 appearance-none"
-                style={{ ...inputBase, cursor: 'pointer' }} onFocus={onFocus} onBlur={onBlur} data-testid="register-role-input">
-                <option value="agent">Sales Agent</option>
-                <option value="manager">Manager</option>
-                <option value="admin">Admin</option>
-              </select>
-            </div>
-
-            <button type="submit" disabled={loading}
-              className="w-full h-12 rounded-xl text-white font-bold text-sm transition-all duration-200 mt-1 disabled:opacity-60"
-              style={{ background: 'var(--pine)', boxShadow: loading ? 'none' : '0 6px 20px rgba(49,63,128,0.35)', cursor: loading ? 'not-allowed' : 'pointer' }}
-              onMouseEnter={e => { if (!loading) { e.currentTarget.style.background = 'var(--ink)'; e.currentTarget.style.transform = 'translateY(-1px)'; } }}
-              onMouseLeave={e => { e.currentTarget.style.background = 'var(--pine)'; e.currentTarget.style.transform = 'translateY(0)'; }}
-              data-testid="register-submit-btn">
-              {loading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                  </svg>
-                  Creating account...
-                </span>
-              ) : 'Create Account'}
             </button>
           </form>
-
-          <div className="mt-6 space-y-2.5">
-            {BENEFITS.map((text, i) => (
-              <div key={i} className="flex items-center gap-2.5 text-xs text-[var(--mist)]"
-                style={{ animation: visible ? `reFadeUp 0.4s ease ${0.3 + i * 0.1}s both` : 'none' }}>
-                <div className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 bg-[var(--stone)]">
-                  <Check className="w-3 h-3 text-[var(--pine)]" />
-                </div>
-                {text}
-              </div>
-            ))}
-          </div>
-
-          <p className="mt-7 text-center text-sm text-[var(--mist)]">
-            Already have an account?{' '}
-            <Link to="/login" className="font-semibold text-[var(--pine)] hover:opacity-80 transition-opacity">
-              Sign in
-            </Link>
-          </p>
-        </div>
-      </div>
-
-      {/* Right Visual Panel */}
-      <div className="hidden lg:flex w-1/2 relative overflow-hidden items-center justify-center bg-[var(--ink)]">
-        <HeroWave3D className="pointer-events-none absolute inset-0 opacity-70" />
-        <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(ellipse at 45% 35%,rgba(109,123,240,0.25) 0%,transparent 55%)' }} />
-
-        <div className="relative z-10 max-w-sm px-10">
-          <p className="mk-eyebrow text-[var(--brass-2)]">Get started</p>
-          <h2 className="mk-display mt-4 text-[2.4rem] font-semibold leading-[1.1] text-white">
-            Put your calls to work.
-          </h2>
-          <p className="mt-4 text-sm text-white/60">Two products for real-estate teams, one login.</p>
-
-          <div className="mt-9 space-y-3">
-            {PRODUCTS.map(({ icon: Icon, name, text }) => (
-              <div key={name} className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--brass)]/20 text-[var(--brass-2)]">
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">{name}</p>
-                  <p className="text-xs text-white/55">{text}</p>
-                </div>
-              </div>
-            ))}
+          <Notice icon={Info}>Can't find it? Check your spam or promotions folder. If the email has a link instead, clicking it works too.</Notice>
+          <button type="button" onClick={resend} disabled={resending || cooldown > 0} className={secondaryButton}
+            data-testid="register-resend-btn">
+            {resending ? <Spinner /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+            {cooldown > 0 ? `Resend email in ${cooldown}s` : 'Resend email'}
+          </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--l-field-line)] pt-6 text-sm">
+            <button type="button" onClick={startOver} className={linkButton}>Use a different email</button>
+            <Link to="/login" className="text-[var(--l-muted)] transition-colors hover:text-[var(--l-ink)]">Already confirmed? Sign in</Link>
           </div>
         </div>
-      </div>
-    </div>
+      </AuthLayout>
+    );
+  }
+
+  // ── Before the form: is sign-up open? ──
+  if (availability.status === 'loading') {
+    return (
+      <AuthLayout compactMobile>
+        <div className="flex flex-col items-center gap-3 py-16 text-[var(--l-muted)]" role="status">
+          <Spinner className="h-6 w-6 text-[var(--l-orange-text)]" />
+          <span className="text-sm">Loading…</span>
+        </div>
+      </AuthLayout>
+    );
+  }
+  if (availability.status === 'unreachable') {
+    return (
+      <AuthLayout compactMobile>
+        <div className="space-y-6" data-testid="register-unreachable">
+          <WifiOff className="h-8 w-8 text-[var(--l-orange-text)]" aria-hidden="true" />
+          <CardHeading title="We can't reach NVIP">Check your connection, then try again.</CardHeading>
+          <button type="button" onClick={availability.retry} className={primaryButton}>Try again</button>
+        </div>
+      </AuthLayout>
+    );
+  }
+  if (availability.status === 'closed') {
+    return (
+      <AuthLayout compactMobile>
+        <div className="space-y-6" data-testid="register-closed">
+          <CardHeading title="Sign-up is by invitation">
+            New workspaces are set up with our team right now. Book a demo and we'll get you started, or sign in if
+            you already have an account.
+          </CardHeading>
+          <Link to="/request-demo" className={primaryButton}>
+            Book a demo <ArrowRight className="h-[18px] w-[18px] transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
+          </Link>
+          <Link to="/login" className={secondaryButton}>Sign in</Link>
+        </div>
+      </AuthLayout>
+    );
+  }
+
+  // ── The form ──
+  return (
+    <AuthLayout compactMobile>
+      <CardHeading title="Create your workspace">Set up NVIP for your company. You'll be its admin.</CardHeading>
+
+      <form onSubmit={submit} noValidate className="mt-6 space-y-4" data-testid="register-form">
+        <CompanyDetailsFields idPrefix="register" details={form} onChange={update} errors={errors} disabled={submitting}
+          afterName={(
+            <IconField id="register-email" label="Work email" icon={Mail} type="email" autoComplete="email"
+              inputMode="email" placeholder="you@company.com" value={form.email} disabled={submitting}
+              onChange={(e) => update('email', e.target.value)} error={errors.email} data-testid="register-email-input" />
+          )} />
+        <PasswordField id="register-password" value={form.password} disabled={submitting}
+          onChange={(value) => update('password', value)}
+          error={errors.password} placeholder="Create a password" data-testid="register-password-input"
+          hint={<PasswordChecklist password={form.password} />} />
+        <PasswordField id="register-confirm" label="Confirm password" value={form.confirm} disabled={submitting}
+          onChange={(value) => update('confirm', value)} error={errors.confirm} placeholder="Enter it again"
+          data-testid="register-confirm-input" />
+
+        {formError && <Notice tone="error" icon={CircleAlert}>{formError}</Notice>}
+
+        <button type="submit" disabled={submitting} className={primaryButton} data-testid="register-submit-btn">
+          {submitting ? <><Spinner /> Creating your account…</> : (
+            <>Create account <ArrowRight className="h-[18px] w-[18px] transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" /></>
+          )}
+        </button>
+        <p className="text-center text-[0.8rem] leading-relaxed text-[var(--l-muted)]">
+          We'll email you a link to confirm your address before your workspace is created.
+        </p>
+      </form>
+
+      <p className="mt-6 border-t border-[var(--l-field-line)] pt-5 text-center text-sm text-[var(--l-muted)]">
+        Already have an account?{' '}
+        <Link to="/login" className={linkClass}>Sign in</Link>
+      </p>
+    </AuthLayout>
   );
 }

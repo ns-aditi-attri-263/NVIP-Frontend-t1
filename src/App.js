@@ -17,6 +17,8 @@ import PropertiesPage from "@/pages/Properties";
 import SettingsPage from "@/pages/Settings";
 import LoginPage from "@/pages/Login";
 import InviteAcceptPage from "@/pages/InviteAccept";
+import RegisterPage from "@/pages/Register";
+import SignupCallbackPage from "@/pages/SignupCallback";
 import AgentRunsPage from "@/pages/AgentRuns";
 import VoiceCampaigns from "@/components/voice/VoiceCampaigns";
 import VoiceCampaignDetail from "@/components/voice/VoiceCampaignDetail";
@@ -289,7 +291,11 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           {/* Public: an invite link (no sign-in); the page keeps the token out of any Referer. */}
           <Route path="/invite/:token" element={<InviteAcceptPage />} />
-          <Route path="/register" element={<Navigate to="/login" replace />} />
+          {/* Public: self-service company sign-up (Supabase). /auth/callback is where the confirmation email lands;
+              it must be in the Supabase project's allowed redirect URLs. */}
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/signup" element={<Navigate to="/register" replace />} />
+          <Route path="/auth/callback" element={<SignupCallbackPage />} />
           <Route path="/marketplace" element={<Navigate to="/" replace />} />
           <Route path="/marketplace/listings" element={<MarketplaceListingsPage />} />
           <Route path="/marketplace/listings/:id" element={<MarketplaceDetailsPage />} />
