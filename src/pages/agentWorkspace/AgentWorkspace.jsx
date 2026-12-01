@@ -23,6 +23,8 @@ import VoiceCampaignDetail from '@/components/voice/VoiceCampaignDetail';
 import CallLogsList from '@/components/voice/CallLogsList';
 import CampaignBuilderPage from '@/pages/campaignBuilder/CampaignBuilderPage';
 import ProspectsHub from '@/pages/ProspectsHub';
+import LeadsPage from '@/pages/Leads';
+import CallersPage from './CallersPage';
 import SingleCallPage from '@/pages/SingleCallPage';
 import MeetingsPage from '@/pages/Meetings';
 import InboxPage from '@/pages/Inbox';
@@ -190,6 +192,7 @@ function WorkspaceTopBar({ agentType, tab }) {
 
 /** What a tab shows: the existing page, filtered to the agent type where it can be. */
 function TabContent({ agentType, tabId }) {
+  const { search } = useLocation();
   const base = workspacePath(agentType, tabId);
   switch (tabId) {
     case 'overview':
@@ -207,8 +210,10 @@ function TabContent({ agentType, tabId }) {
         </FeatureRoute>
       );
     case 'prospects':
-      // Outbound works the whole prospect list; Inbound's are the callers (prospects who called its number).
-      return <ProspectsHub agentType={agentType} callers={agentType !== 'sdr_outbound'} />;
+      // Outbound works the whole prospect list. Inbound's tab is Callers (from its call logs); a caller's prospect
+      // opens here too (?prospect=), in the prospect list.
+      if (agentType === 'sdr_outbound') return <ProspectsHub agentType={agentType} />;
+      return new URLSearchParams(search).has('prospect') ? <LeadsPage /> : <CallersPage agentType={agentType} />;
     case 'single-call':
       return <SingleCallPage />;
     case 'call-logs':

@@ -353,6 +353,7 @@ describe('every tab shows only its agent\'s data', () => {
     api.getScheduledCalls.mockResolvedValue({ data: { scheduled_calls: [] } });
     api.getCallbackHandoffCount.mockResolvedValue({ data: { open: 0 } });
     api.getProspects.mockResolvedValue({ data: { prospects: [], total: 0 } });
+    api.getCallers.mockResolvedValue({ data: { callers: [], total: 0, truncated: false } });
   });
 
   test('Inbox: emails of this agent\'s calls', async () => {
@@ -360,11 +361,37 @@ describe('every tab shows only its agent\'s data', () => {
     await waitFor(() => expect(api.listLeadEmails).toHaveBeenCalledWith(expect.objectContaining({ agent_type: 'sdr_inbound' })));
   });
 
-  test('Inbound Callers: the prospects who called it, no lead finder', async () => {
+  test('Inbound Callers: one row per caller from its call logs; a prospect links, any other can be added', async () => {
+    api.getCallers.mockResolvedValue({ data: { total: 2, truncated: false, callers: [
+      { phone: '+919876543210', name: 'Ravi Kumar', calls: 3,
+        last_call: { id: 41, at: '2026-12-01T05:00:00Z', outcome: 'no_answer', intent: 'pricing_question' },
+        prospect: { id: 'p-1', name: 'Ravi Kumar', lead_score: 72.5 } },
+      { phone: '+919876543212', name: 'Stranger', calls: 1,
+        last_call: { id: 42, at: '2026-12-01T04:00:00Z', outcome: 'answered', intent: null }, prospect: null },
+    ] } });
+    api.createProspect.mockResolvedValue({ data: { prospect_id: 'p-9' } });
     open('/agents/inbound-sdr/prospects');
     expect(await screen.findByRole('heading', { name: 'Callers' })).toBeInTheDocument();
-    await waitFor(() => expect(api.getProspects).toHaveBeenCalledWith(expect.objectContaining({ agent_type: 'sdr_inbound' })));
-    expect(screen.queryByRole('tab', { name: 'Find prospects' })).not.toBeInTheDocument();
+    expect(api.getCallers).toHaveBeenCalledWith({ agent_type: 'sdr_inbound' });
+    expect(api.getProspects).not.toHaveBeenCalled();  // built from call logs, not from prospects
+    const ravi = await screen.findByTestId('caller-+919876543210');
+    expect(ravi).toHaveTextContent('3');
+    expect(ravi).toHaveTextContent('No answer · Pricing question');
+    expect(ravi).toHaveTextContent('73');
+    expect(within(ravi).getByRole('link', { name: /Open prospect/ })).toHaveAttribute('href', '/agents/inbound-sdr/prospects?prospect=p-1');
+    expect(within(ravi).getAllByRole('link').map((a) => a.getAttribute('href')))
+      .toContain('/agents/inbound-sdr/call-logs?call=41');  // the last call opens in Call logs
+    const stranger = screen.getByTestId('caller-+919876543212');
+    await userEvent.click(within(stranger).getByRole('button', { name: /Add as prospect/ }));
+    await waitFor(() => expect(api.createProspect).toHaveBeenCalledWith(
+      { full_name: 'Stranger', phone: '+919876543212', source: 'Inbound call' }));
+    await waitFor(() => expect(api.getCallers).toHaveBeenCalledTimes(2));  // reloaded: the row now links to it
+  });
+
+  test('a caller\'s prospect opens in the same tab, in the prospect list', async () => {
+    open('/agents/inbound-sdr/prospects?prospect=p-1');
+    await waitFor(() => expect(api.getProspects).toHaveBeenCalled());
+    expect(screen.queryByTestId('callers-page')).not.toBeInTheDocument();
   });
 
   test('Outbound Prospects: the list and the finder', async () => {

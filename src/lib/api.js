@@ -691,6 +691,8 @@ export const createKnowledgeBase = (payload, file) => {
 
 export const getCallLogs = (params) => api.get('/api/call-logs', { params });
 export const getCallLogDetail = (id) => api.get(`/api/call-logs/${id}`);
+// { agent_type, search }: one row per caller number from the call logs, newest first (features/call_logs/callers.py).
+export const getCallers = (params) => api.get('/api/call-logs/callers', { params });
 // { url, expires_at }: a freshly signed recording URL the <audio> element can play directly.
 export const getCallRecordingUrl = (id) => api.get(`/api/call-logs/${encodeURIComponent(id)}/recording-url`);
 export const deleteCallLog = (id) => api.delete(`/api/call-logs/${id}`);
