@@ -909,7 +909,8 @@ export const getCallHandoffs = (callId) => api.get(`/api/call-logs/${encodeURICo
 // ── Hand-offs: callbacks a person must make (Tenant Admin / Manager) ──
 // params: { status: open | done | cancelled }
 export const getCallbackHandoffs = (params) => api.get('/api/v1/callback-handoffs', { params });
-export const getCallbackHandoffCount = () => api.get('/api/v1/callback-handoffs/count');
+// { agent_type } (an agent workspace): only hand-offs made on that agent's calls.
+export const getCallbackHandoffCount = (params) => api.get('/api/v1/callback-handoffs/count', params ? { params } : undefined);
 export const getCallbackHandoffEvents = (id) => api.get(`/api/v1/callback-handoffs/${id}/events`);
 // action: done | cancel | schedule-call {scheduled_time, assistant_id?}; every body carries a reason.
 export const callbackHandoffAction = (id, action, body) => api.post(`/api/v1/callback-handoffs/${id}/${action}`, body);

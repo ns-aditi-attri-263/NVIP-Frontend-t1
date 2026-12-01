@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,8 +23,10 @@ export default function SingleCallPage() {
   const [campaigns, setCampaigns] = useState([]);
   const [assistantId, setAssistantId] = useState('');
   const [prospectId, setProspectId] = useState('');
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  // ?phone= and ?name= prefill the form ("Call again" from an agent's Overview).
+  const [searchParams] = useSearchParams();
+  const [name, setName] = useState(() => searchParams.get('name') || '');
+  const [phone, setPhone] = useState(() => searchParams.get('phone') || '');
   const [purposeMode, setPurposeMode] = useState('default');
   const [campaignId, setCampaignId] = useState('');
   const [purpose, setPurpose] = useState('');

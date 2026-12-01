@@ -51,13 +51,12 @@ it('updates the plan as soon as the Billing page reports a new one', async () =>
   expect(screen.getByTestId('current-plan')).toHaveTextContent('You are on the Pro plan');
 });
 
-it('uses only the new pipeline navigation when agent instances are enabled', () => {
+it('new mode: the platform keeps Dashboard and Agents; what an agent uses lives in its workspace', () => {
   renderWithAuth(<Sidebar />, { user: { ...USERS.manager, features: { agent_instances: true } }, path: '/dashboard' });
   const names = screen.getAllByRole('link').map((link) => link.textContent.trim()).filter(Boolean);
-  expect(names).toEqual(expect.arrayContaining([
-    'Dashboard', 'Agents', 'Campaigns', 'Prospects', 'Product catalog', 'Call logs', 'Single call',
-    'Inbox', 'Meetings', 'Operations', 'Settings',
-  ]));
+  expect(names).toEqual(expect.arrayContaining(['Dashboard', 'Agents', 'Settings']));
+  ['Campaigns', 'Prospects', 'Product catalog', 'Call logs', 'Single call', 'Inbox', 'Meetings', 'Operations']
+    .forEach((moved) => expect(names).not.toContain(moved));
   // Shared assistants off: the Assistant builder still drives calls, so it stays in the menu.
   expect(names).toContain('Assistant builder');
   // The Knowledge Base is hidden in the new setup.

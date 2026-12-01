@@ -159,19 +159,13 @@ export function Sidebar() {
   // );
   // With no ?tab=, VoiceAgent shows the campaign builder.
   const currentTab = onVoiceAgent ? (params.get('tab') || (params.get('view') === 'logs' ? 'logs' : 'builder')) : null;
+  // NEW MODE: everything an agent uses lives in that agent's workspace (/agents/<slug>/<tab>); the platform keeps the
+  // Dashboard and Agents.
   const newModeNav = [
     ...APP_NAV,
-    { path: '/voice-campaigns', label: 'Campaigns', icon: Megaphone },
-    { path: '/prospects', label: 'Prospects', icon: Users },
-    { path: '/catalog', label: 'Product catalog', icon: Package, requires: () => featureEnabled(user, 'product_catalog') },
     // While shared assistants are off, calls still use the Assistant builder's configuration.
     { path: '/voice_agent?tab=create', label: 'Assistant builder', icon: Mic,
       requires: () => canViewAssistants(user) && !isSharedMode(user) },
-    { path: '/call-logs', label: 'Call logs', icon: Phone },
-    { path: '/single-call', label: 'Single call', icon: PhoneCall },
-    { path: '/inbox', label: 'Inbox', icon: InboxIcon },
-    { path: '/meetings', label: 'Meetings', icon: CalendarClock },
-    ...PENDING_NAV.filter((item) => item.path === '/operations' && (!item.requires || item.requires(user))),
   ];
 
   return (

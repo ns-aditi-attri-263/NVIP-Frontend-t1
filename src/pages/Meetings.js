@@ -20,10 +20,32 @@ import {
 } from '@/components/ui/alert-dialog';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import MultiEmailInput from '@/components/shared/MultiEmailInput';
-import { deleteCalendarEvent, getVoiceCampaigns } from '@/lib/api';
+import { deleteCalendarEvent, getAppointments, getVoiceCampaigns } from '@/lib/api';
+import { agentTypeLabel } from '@/lib/agents';
 import { NOT_CONNECTED, bookMeeting, getPrimaryCalendar, listEventsBetween, listUpcomingEvents } from '@/lib/calendar';
 
 const WINDOW_DAYS = 30;
+
+/**
+ * An agent workspace's meetings (`agentType` set): the meetings that agent booked on its calls
+ * (GET /api/v1/appointments?agent_type=), shaped like calendar events so the same list and month grid show them.
+ * Calendar events carry no agent, so they are not shown there.
+ */
+const asEvent = (a) => ({
+  id: `a-${a.id}`,
+  summary: [a.attendee?.name || a.prospect?.name || 'Lead', a.meeting_type].filter(Boolean).join(' · '),
+  start: a.start,
+  end: a.end || null,
+  all_day: false,
+  attendees: a.attendee?.email ? [a.attendee.email] : [],
+  status: a.status === 'cancelled' ? 'cancelled' : 'confirmed',
+  html_link: null,
+});
+
+async function agentMeetings(agentType, params) {
+  const res = await getAppointments({ agent_type: agentType, page_size: 100, ...params });
+  return (res?.data?.items || []).map(asEvent);
+}
 
 const errorText = (e, fallback) => {
   const detail = e?.response?.data?.detail;
@@ -160,7 +182,7 @@ function CampaignItem({ item }) {
   );
 }
 
-function EventItem({ item, onCancel }) {
+function EventItem({ item, onCancel = null }) {
   const { event } = item;
   return (
     <Card className="card-base p-4 flex items-start justify-between gap-3">
@@ -180,10 +202,12 @@ function EventItem({ item, onCancel }) {
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         )}
-        <button type="button" onClick={() => onCancel(event)} title="Cancel meeting"
-                className="p-1.5 rounded text-muted-foreground hover:text-red-500">
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+        {onCancel && (
+          <button type="button" onClick={() => onCancel(event)} title="Cancel meeting"
+                  className="p-1.5 rounded text-muted-foreground hover:text-red-500">
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     </Card>
   );
@@ -305,7 +329,8 @@ function MonthCalendar({ month, onMonthChange, selected, onSelect, itemsByDay, l
  * The one scheduling page: upcoming meetings from the user's connected calendar and
  * scheduled voice campaigns on the left, a month calendar on the right.
  */
-export default function MeetingsPage() {
+/** `agentType` (an agent workspace): only the meetings that agent booked; no calendar booking or cancelling here. */
+export default function MeetingsPage({ agentType = '' }) {
   const navigate = useNavigate();
   const [connection, setConnection] = useState(undefined); // undefined = loading, null = not connected
   const [eventsById, setEventsById] = useState(() => new Map());
@@ -327,6 +352,19 @@ export default function MeetingsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    if (agentType) {
+      // Campaigns are Outbound SDR's: only its workspace shows scheduled campaigns.
+      const [meetingResult, campaignResult] = await Promise.allSettled([
+        agentMeetings(agentType, { tab: 'upcoming' }),
+        agentType === 'sdr_outbound' ? getVoiceCampaigns() : Promise.resolve(null),
+      ]);
+      setConnection(meetingResult.status === 'fulfilled' ? { agent: agentType } : null);
+      setEventsById(new Map((meetingResult.status === 'fulfilled' ? meetingResult.value : []).map((e) => [e.id, e])));
+      if (meetingResult.status === 'rejected') setError(errorText(meetingResult.reason, 'Could not load the meetings.'));
+      setCampaigns(campaignResult.status === 'fulfilled' ? campaignResult.value?.data?.campaigns || [] : []);
+      setLoading(false);
+      return;
+    }
     const [calendarResult, campaignResult] = await Promise.allSettled([
       (async () => {
         const primary = await getPrimaryCalendar();
@@ -344,7 +382,7 @@ export default function MeetingsPage() {
     }
     setCampaigns(campaignResult.status === 'fulfilled' ? campaignResult.value.data?.campaigns || [] : []);
     setLoading(false);
-  }, []);
+  }, [agentType]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -354,12 +392,16 @@ export default function MeetingsPage() {
     let stale = false;
     const gridStart = startOfWeek(startOfMonth(month));
     setLoadingMonth(true);
-    listEventsBetween(connection.id, gridStart, addDays(gridStart, 42))
+    const end = addDays(gridStart, 42);
+    const span = { from: gridStart.toISOString(), to: end.toISOString() };
+    (agentType
+      ? Promise.all(['upcoming', 'past'].map((tab) => agentMeetings(agentType, { tab, ...span }))).then((lists) => lists.flat())
+      : listEventsBetween(connection.id, gridStart, end))
       .then((list) => { if (!stale) mergeEvents(list); })
       .catch(() => { if (!stale) toast.error('Could not load events for that month'); })
       .finally(() => { if (!stale) setLoadingMonth(false); });
     return () => { stale = true; };
-  }, [connection, month]);
+  }, [connection, month, agentType]);
 
   const allItems = useMemo(() => buildItems([...eventsById.values()], campaigns), [eventsById, campaigns]);
 
@@ -420,23 +462,32 @@ export default function MeetingsPage() {
             <CalendarClock className="w-5 h-5 text-primary" /> Meetings
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Your calendar meetings and scheduled campaigns.
+            {agentType
+              ? `Meetings ${agentTypeLabel(agentType)} booked on its calls${agentType === 'sdr_outbound' ? ', and scheduled campaigns' : ''}.`
+              : 'Your calendar meetings and scheduled campaigns.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={load} disabled={loading}>
             {loading ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 mr-1" />} Refresh
           </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate('/voice_agent?tab=builder')}>
-            <Megaphone className="w-3.5 h-3.5 mr-1" /> Schedule campaign
-          </Button>
-          <Button size="sm" onClick={() => setNewOpen(true)} disabled={!connection} className="bg-primary text-primary-foreground">
-            <Plus className="w-3.5 h-3.5 mr-1" /> New meeting
-          </Button>
+          {(!agentType || agentType === 'sdr_outbound') && (
+            <Button variant="outline" size="sm" onClick={() => navigate('/voice_agent?tab=builder')}>
+              <Megaphone className="w-3.5 h-3.5 mr-1" /> Schedule campaign
+            </Button>
+          )}
+          {!agentType && (
+            <Button size="sm" onClick={() => setNewOpen(true)} disabled={!connection} className="bg-primary text-primary-foreground">
+              <Plus className="w-3.5 h-3.5 mr-1" /> New meeting
+            </Button>
+          )}
         </div>
       </div>
 
-      {connection === null && !loading && (
+      {agentType && error && !loading && (
+        <Card className="card-base p-4 text-sm text-muted-foreground" role="alert">{error}</Card>
+      )}
+      {!agentType && connection === null && !loading && (
         <Card className="card-base p-4 text-sm text-muted-foreground flex items-center justify-between gap-3 flex-wrap">
           <span>{error || NOT_CONNECTED}</span>
           <Button variant="outline" size="sm" onClick={() => navigate('/settings')}>Open Settings</Button>
@@ -465,7 +516,9 @@ export default function MeetingsPage() {
             <div className="border border-dashed border-border rounded-lg p-12 text-center text-sm text-muted-foreground">
               {selectedDay
                 ? 'Nothing on this day.'
-                : 'Nothing coming up. Book a meeting, or schedule a campaign from the Lead-to-Campaign Builder.'}
+                : agentType
+                  ? `No upcoming meetings booked by ${agentTypeLabel(agentType)}.`
+                  : 'Nothing coming up. Book a meeting, or schedule a campaign from the Lead-to-Campaign Builder.'}
             </div>
           ) : (
             <div className="space-y-6">
@@ -474,7 +527,7 @@ export default function MeetingsPage() {
                   {!selectedDay && <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{day.label}</h3>}
                   {day.items.map((item) => (item.kind === 'campaign'
                     ? <CampaignItem key={item.key} item={item} />
-                    : <EventItem key={item.key} item={item} onCancel={setPendingCancel} />))}
+                    : <EventItem key={item.key} item={item} onCancel={agentType ? null : setPendingCancel} />))}
                 </section>
               ))}
             </div>
@@ -507,7 +560,7 @@ export default function MeetingsPage() {
         </div>
       </div>
 
-      {connection && (
+      {connection && !agentType && (
         <NewMeetingDialog open={newOpen} onOpenChange={setNewOpen} connectionId={connection.id} onBooked={load} />
       )}
 

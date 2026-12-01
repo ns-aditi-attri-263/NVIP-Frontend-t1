@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ArrowRight, Bot, Check, Loader2, Lock, ShoppingCart, Sparkles } from 'lucide-react';
 import { Card } from '@/components/ui/card';
@@ -11,12 +11,13 @@ import {
 } from '@/lib/api';
 import { accountReadiness } from '@/lib/campaignRefusals';
 import { useAuth } from '@/lib/AuthContext';
-import { agentConfigRoute, agentRoute, agentTypeLabel, canonicalAgentType, isConfigurableAgentType } from '@/lib/agents';
+import { agentRoute, agentTypeLabel, canonicalAgentType, isConfigurableAgentType } from '@/lib/agents';
 import {
   INSTANCE_STATES, INSTANCE_STATE_LABELS, activeSummary, instanceState, languageNames,
 } from '@/lib/agentInstances';
-import { agentInstancesAvailable, CAMPAIGN_FEATURES, canCreateCampaigns, canManageBilling, featureOn, featuresEnabled, isSharedMode } from '@/lib/rbac';
+import { agentInstancesAvailable, canManageBilling, featureOn, isSharedMode } from '@/lib/rbac';
 import { formatDateTime, displayTimeZone } from '@/lib/ops';
+import { workspacePath } from '@/lib/agentWorkspace';
 import { cn } from '@/lib/utils';
 import { Pill } from '@/components/setup/SetupUi';
 import { AGENTS as NVIP_AGENTS, getAgentByBackendKey, runsOnBackend } from '@/config/agents';
@@ -67,12 +68,30 @@ function PurchaseAction({ agent, user }) {
   );
 }
 
+/**
+ * A click anywhere on an agent's card opens it (`to`), as its Open button does; the card's own links and buttons
+ * (Edit configuration, Set up, Details) still do their own thing. Keyboard users have the Open link itself.
+ */
+function useOpenOnClick(to) {
+  const navigate = useNavigate();
+  if (!to) return {};
+  return {
+    onClick: (e) => {
+      if (e.defaultPrevented || e.target.closest('a, button, input, select, textarea, [role="button"]')) return;
+      if (window.getSelection?.()?.toString()) return; // selecting text is not a click to open
+      navigate(to);
+    },
+    className: 'cursor-pointer',
+  };
+}
+
 /** Today's card: the agent and a link to its screen, or (`locked`: not in the plan) a Purchase button. */
 function LegacyCard({ agent, locked = false, user }) {
   const route = locked ? null : agentRoute(agent);
   const nvip = getAgentByBackendKey(agent.key);
+  const open = useOpenOnClick(route);
   return (
-    <article className="nvw-agent-card flex flex-col gap-5 p-6" data-featured={route ? 'true' : undefined}
+    <article onClick={open.onClick} className={cn('nvw-agent-card flex flex-col gap-5 p-6', open.className)} data-featured={route ? 'true' : undefined}
       data-locked={locked ? 'true' : undefined} data-testid={`agent-card-${agent.key}`}>
       <div className="relative flex items-start gap-4">
         <AgentIcon agentKey={agent.key} />
@@ -131,21 +150,20 @@ const STATE_TONES = { not_set_up: 'warn', draft: 'warn', active: 'good', not_in_
 function AgentTypeCard({ agentType, name, description, instance, payload, languages, user, primary, phoneNumbers = [] }) {
   const state = instanceState(instance);
   const summary = state === INSTANCE_STATES.ACTIVE ? activeSummary(instance, payload) : null;
-  const configure = agentConfigRoute(agentType);
-  const campaigns = agentType === 'sdr_outbound' && canCreateCampaigns(user) && featuresEnabled(user, CAMPAIGN_FEATURES);
   const canConfigure = agentInstancesAvailable(user);
   const badge = (
     <Pill tone={canConfigure ? STATE_TONES[state] : 'neutral'} data-testid={`agent-state-${agentType}`}>
       {canConfigure ? INSTANCE_STATE_LABELS[state] : 'Managed by your admin'}
     </Pill>
   );
-  const cardClass = 'nvw-agent-card flex flex-col gap-4 p-6';
+  const open = useOpenOnClick(workspacePath(agentType, 'overview'));
+  const cardClass = cn('nvw-agent-card flex flex-col gap-4 p-6', open.className);
   const featured = primary && state === INSTANCE_STATES.NOT_SET_UP ? 'true' : undefined;
 
   if (summary) {
     const voice = payload?.voice?.voice_id;
     return (
-      <article className={cardClass} data-featured="true" data-testid={`agent-card-${agentType}`}>
+      <article onClick={open.onClick} className={cardClass} data-featured="true" data-testid={`agent-card-${agentType}`}>
         <div className="relative flex items-start gap-4">
           <span aria-hidden="true" className="nvw-agent-icon h-14 w-14 shrink-0 text-lg font-bold">
             {(summary.persona || name).charAt(0).toUpperCase()}
@@ -163,16 +181,22 @@ function AgentTypeCard({ agentType, name, description, instance, payload, langua
           {payload?.persona?.gender || voice ? ` · Voice: ${voice || 'default'}${payload?.persona?.gender ? ` (${payload.persona.gender})` : ''}` : ''}
         </p>
         {agentType === 'sdr_inbound' && <InboundNumberStatus phoneNumbers={phoneNumbers} />}
+        {/* Open: the agent's workspace (Overview), styled as the other agents' Open; Edit configuration: its
+            Configuration tab. New campaign lives in Outbound SDR's Campaigns tab. */}
         <div className="relative mt-auto flex flex-wrap gap-2 border-t border-border pt-4">
-          {canConfigure && <Button asChild variant="outline"><Link to={configure}>Edit configuration</Link></Button>}
-          {campaigns && <Button asChild><Link to="/voice-campaigns/new">New campaign</Link></Button>}
+          <Button asChild className="group/btn px-5">
+            <Link to={workspacePath(agentType, 'overview')} data-testid={`agent-open-${agentType}`}>
+              Open<ArrowRight className="transition-transform duration-200 group-hover/btn:translate-x-0.5" aria-hidden="true" />
+            </Link>
+          </Button>
+          {canConfigure && <Button asChild variant="outline"><Link to={workspacePath(agentType, 'configuration')}>Edit configuration</Link></Button>}
         </div>
       </article>
     );
   }
 
   return (
-    <article className={cardClass} data-featured={featured} data-testid={`agent-card-${agentType}`}>
+    <article onClick={open.onClick} className={cardClass} data-featured={featured} data-testid={`agent-card-${agentType}`}>
       <div className="relative flex items-start justify-between gap-2">
         <AgentIcon agentKey={agentType} />
         {badge}
@@ -182,7 +206,7 @@ function AgentTypeCard({ agentType, name, description, instance, payload, langua
       {SETUP_HINTS[agentType] && <p className="text-sm text-muted-foreground">{SETUP_HINTS[agentType]}</p>}
       {agentType === 'sdr_inbound' && <InboundNumberStatus phoneNumbers={phoneNumbers} />}
       {canConfigure ? <Button asChild variant={primary ? 'default' : 'outline'} className="w-full">
-        <Link to={configure}>{state === INSTANCE_STATES.DRAFT ? 'Continue setup' : 'Set up agent'}</Link>
+        <Link to={workspacePath(agentType, 'configuration')}>{state === INSTANCE_STATES.DRAFT ? 'Continue setup' : 'Set up agent'}</Link>
       </Button> : <p className="text-sm text-muted-foreground">Your Tenant Admin or Manager manages agent setup.</p>}
     </article>
   );

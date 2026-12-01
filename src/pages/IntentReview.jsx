@@ -203,7 +203,8 @@ function AssessmentDetails({ state, onRetry }) {
  * Details load only when a row is opened. Tenant Admins and Managers decide (with a
  * reason); a Super Admin picks a tenant and views. `onReviewed` runs after each decision.
  */
-export default function IntentReviewPage({ onReviewed }) {
+/** `agentType` (an agent workspace): only reviews of that agent's calls. */
+export default function IntentReviewPage({ onReviewed, agentType = '' }) {
   const { user } = useAuth();
   const operator = canOperate(user);
   const [params, setParams] = useSearchParams();
@@ -220,14 +221,14 @@ export default function IntentReviewPage({ onReviewed }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await getIntentReviewQueue({ status: filter.id, page, page_size: PAGE_SIZE, ...scope });
+      const res = await getIntentReviewQueue({ status: filter.id, page, page_size: PAGE_SIZE, ...scope, ...(agentType ? { agent_type: agentType } : {}) });
       setData(res.data);
       setError(null);
     } catch (err) {
       setError(err?.response?.status === 403 ? "You don't have permission" : errorMessage(err, 'Check your connection and try again.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter.id, page]);
+  }, [filter.id, page, agentType]);
   usePolling(load, REFRESH_MS, [load]);
 
   const fetchDetails = async (id) => {

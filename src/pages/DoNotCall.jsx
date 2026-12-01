@@ -94,7 +94,8 @@ function ReviewCard({ entry, operator, canLift, onDone }) {
   );
 }
 
-export default function DoNotCallPage() {
+/** `agentType` (an agent workspace): opt-outs made on that agent's calls, plus entries a person added or imported. */
+export default function DoNotCallPage({ agentType = '' }) {
   const { user } = useAuth();
   const operator = canOperate(user);
   // Managers add and confirm; lifting a block applies to every team, so it is a Tenant Admin's.
@@ -118,7 +119,7 @@ export default function DoNotCallPage() {
         const res = await getDoNotCallHistory({ ...scope, ...(query ? { phone_number: query } : {}) });
         setRows(res.data.events);
       } else {
-        const res = await getDoNotCallEntries({ ...scope, ...(query ? { q: query } : {}),
+        const res = await getDoNotCallEntries({ ...scope, ...(query ? { q: query } : {}), ...(agentType ? { agent_type: agentType } : {}),
           ...(tab.id === 'review' ? { source: 'call', reviewed: false } : {}) });
         setRows(res.data.entries);
       }
@@ -127,7 +128,7 @@ export default function DoNotCallPage() {
       setError(err?.response?.status === 403 ? "You don't have permission" : errorMessage(err, 'Check your connection and try again.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.id, query]);
+  }, [tab.id, query, agentType]);
   usePolling(load, REFRESH_MS, [load]);
 
   const add = useApiAction((reason) => addDoNotCall(newNumber, reason), { success: 'Number added to the do-not-call list', onSuccess: () => { setNewNumber(''); load(); } });

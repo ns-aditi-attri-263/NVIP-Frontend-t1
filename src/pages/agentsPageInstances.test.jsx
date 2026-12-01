@@ -1,3 +1,5 @@
+import userEvent from '@testing-library/user-event';
+import { Route, useLocation } from 'react-router-dom';
 import { screen, waitFor, within } from '@testing-library/react';
 import AgentsPage from '@/pages/Agents';
 import * as api from '@/lib/api';
@@ -60,14 +62,17 @@ test('agent_instances on: a state per agent type; Hiring unchanged', async () =>
   expect(outbound).toHaveTextContent('Riya');
   expect(outbound).toHaveTextContent('Hindi, English');
   expect(outbound).toHaveTextContent('v3');
-  expect(screen.getByRole('link', { name: 'Edit configuration' })).toHaveAttribute('href', '/agents/sdr_outbound');
-  expect(screen.getByRole('link', { name: 'New campaign' })).toHaveAttribute('href', '/voice-campaigns/new');
+  // Open: the agent's workspace (Overview); Edit configuration: its Configuration tab. New campaign moved into the
+  // Outbound SDR workspace.
+  expect(within(outbound).getByTestId('agent-open-sdr_outbound')).toHaveAttribute('href', '/agents/outbound-sdr/overview');
+  expect(within(outbound).getByRole('link', { name: 'Edit configuration' })).toHaveAttribute('href', '/agents/outbound-sdr/configuration');
+  expect(screen.queryByRole('link', { name: 'New campaign' })).not.toBeInTheDocument();
 
   expect(screen.getByTestId('agent-state-sdr_inbound')).toHaveTextContent('Not set up');
-  expect(screen.getByRole('link', { name: 'Set up agent' })).toHaveAttribute('href', '/agents/sdr_inbound');
+  expect(screen.getByRole('link', { name: 'Set up agent' })).toHaveAttribute('href', '/agents/inbound-sdr/configuration');
 
-  expect(screen.getByTestId('agent-card-hiring')).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/hiring_agent');
+  const hiring = screen.getByTestId('agent-card-hiring');
+  expect(within(hiring).getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/hiring_agent');
   expect(api.getAgentInstanceVersion).toHaveBeenCalledWith('sdr_outbound', 3);
 });
 
@@ -75,7 +80,7 @@ test('a draft only: Continue setup', async () => {
   api.listAgentInstances.mockResolvedValue({ data: [{ id: 'i-2', agent_type: 'sdr_inbound', published_version: null, draft_version: 1 }] });
   renderWithAuth(<AgentsPage />, { user: { ...USERS.tenant_admin, ...ON } });
   expect(await screen.findByTestId('agent-state-sdr_inbound')).toHaveTextContent('Draft');
-  expect(screen.getByRole('link', { name: 'Continue setup' })).toHaveAttribute('href', '/agents/sdr_inbound');
+  expect(screen.getByRole('link', { name: 'Continue setup' })).toHaveAttribute('href', '/agents/inbound-sdr/configuration');
   expect(screen.getByTestId('agent-state-sdr_outbound')).toHaveTextContent('Not set up');
 });
 
@@ -122,4 +127,35 @@ test('legacy view: a user who cannot manage billing is told to ask their Tenant 
   const hiring = await screen.findByTestId('agent-card-hiring');
   expect(hiring).toHaveTextContent('Ask your Tenant Admin to purchase');
   expect(within(hiring).queryByRole('link', { name: /purchase/i })).not.toBeInTheDocument();
+});
+
+describe('a click anywhere on a card opens the agent', () => {
+  function Where() {
+    const location = useLocation();
+    return <p data-testid="location">{location.pathname}</p>;
+  }
+  const render = (user) => renderWithAuth(<AgentsPage />, { user, path: '/agents',
+    routes: [<Route key="any" path="/agents/*" element={<><AgentsPage /><Where /></>} />,
+      <Route key="other" path="*" element={<Where />} />] });
+
+  test('the card body opens the workspace; its own buttons keep their own targets', async () => {
+    render({ ...USERS.manager, ...ON });
+    const outbound = await screen.findByTestId('agent-card-sdr_outbound');
+    await userEvent.click(within(outbound).getByText('Riya', { exact: false }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/agents/outbound-sdr/overview'));
+  });
+
+  test('Edit configuration still opens Configuration, not the Overview', async () => {
+    render({ ...USERS.manager, ...ON });
+    const outbound = await screen.findByTestId('agent-card-sdr_outbound');
+    await userEvent.click(within(outbound).getByRole('link', { name: 'Edit configuration' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/agents/outbound-sdr/configuration'));
+  });
+
+  test('another agent\'s card (Hiring) opens its screen too', async () => {
+    render({ ...USERS.manager, ...ON });
+    const hiring = await screen.findByTestId('agent-card-hiring');
+    await userEvent.click(within(hiring).getByRole('heading'));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/hiring_agent'));
+  });
 });

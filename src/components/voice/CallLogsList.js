@@ -83,18 +83,20 @@ function formatTime(iso) {
   });
 }
 
-export default function CallLogsList({ assistantId = '', assistantName = '', onClearAssistant }) {
+/** `agentType` (an agent workspace): the list is fixed to that agent type and its picker is hidden. */
+export default function CallLogsList({ assistantId = '', assistantName = '', onClearAssistant, agentType = '' }) {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
 
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [searchInput, setSearchInput] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  // ?search= (an agent workspace's search box) starts the list searched.
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [searchInput, setSearchInput] = useState(() => searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [agentTypeFilter, setAgentTypeFilter] = useState('');
   // ?call=<id> (database or Vapi id) opens that call, e.g. from the Inbox.
-  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedCallId, setSelectedCallId] = useState(() => searchParams.get('call'));
   const closeCall = () => {
     setSelectedCallId(null);
@@ -110,7 +112,7 @@ export default function CallLogsList({ assistantId = '', assistantName = '', onC
     pageSize: 15,
     status: statusFilter,
     sourceType: sourceFilter,
-    agentType: agentTypeFilter,
+    agentType: agentType || agentTypeFilter,
     assistantId,
     search,
     sortBy: 'latest',
@@ -190,7 +192,7 @@ export default function CallLogsList({ assistantId = '', assistantName = '', onC
               </SelectContent>
             </Select>
             {/* GET /api/call-logs?agent_type= (the call-log list holds SDR's two agent types). */}
-            <Select value={agentTypeFilter} onValueChange={(v) => { setAgentTypeFilter(v === 'all' ? '' : v); setPage(1); }}>
+            {!agentType && <Select value={agentTypeFilter} onValueChange={(v) => { setAgentTypeFilter(v === 'all' ? '' : v); setPage(1); }}>
               <SelectTrigger aria-label="Agent type" className="w-[150px] px-3 py-2 rounded-lg border border-border bg-card text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-[#F87217] focus:border-[#F87217]">
                 <SelectValue placeholder="Agent type" />
               </SelectTrigger>
@@ -199,7 +201,7 @@ export default function CallLogsList({ assistantId = '', assistantName = '', onC
                 <SelectItem value="sdr_outbound">Outbound SDR</SelectItem>
                 <SelectItem value="sdr_inbound">Inbound SDR</SelectItem>
               </SelectContent>
-            </Select>
+            </Select>}
             <Select value={sourceFilter} onValueChange={(v) => { setSourceFilter(v === 'all' ? '' : v); setPage(1); }}>
               <SelectTrigger className="w-[130px] px-3 py-2 rounded-lg border border-border bg-card text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-[#F87217] focus:border-[#F87217]">
                 <SelectValue placeholder="Source" />

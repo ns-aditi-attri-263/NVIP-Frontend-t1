@@ -77,7 +77,8 @@ function EmailRow({ row, onOpenRequests }) {
 }
 
 /** Every email sent to your leads: what went, why, from which call, and whether it arrived. */
-export default function InboxPage() {
+/** `agentType` (an agent workspace): only emails and brochure requests of that agent's calls. */
+export default function InboxPage({ agentType = '' }) {
   const { hasRole, user } = useAuth();
   const canRequests = hasRole(...REQUEST_ROLES) && featureEnabled(user, 'send_brochure');
   const [params, setParams] = useSearchParams();
@@ -97,7 +98,7 @@ export default function InboxPage() {
     if (kind === REQUESTS) return;
     setLoading(true);
     try {
-      const res = await listLeadEmails(kind ? { kind } : {});
+      const res = await listLeadEmails({ ...(kind ? { kind } : {}), ...(agentType ? { agent_type: agentType } : {}) });
       setRows(res?.data || []);
       setError(null);
     } catch (e) {
@@ -106,7 +107,7 @@ export default function InboxPage() {
     } finally {
       setLoading(false);
     }
-  }, [kind]);
+  }, [kind, agentType]);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -133,7 +134,7 @@ export default function InboxPage() {
       </div>
 
       {showRequests ? (
-        <Card className="card-base p-4"><BrochureRequests canOperate={canRequests} /></Card>
+        <Card className="card-base p-4"><BrochureRequests canOperate={canRequests} agentType={agentType} /></Card>
       ) : loading ? (
         <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
       ) : error ? (

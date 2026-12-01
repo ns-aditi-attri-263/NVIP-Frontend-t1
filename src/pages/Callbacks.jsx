@@ -93,7 +93,8 @@ function CallbackActionDialog({ action, call, assistants, zone, onClose, onDone 
   );
 }
 
-export default function CallbacksPage() {
+/** `agentType` (an agent workspace): only that agent's scheduled calls and hand-offs. */
+export default function CallbacksPage({ agentType = '' }) {
   const { user } = useAuth();
   const zone = useDisplayZone();
   const operator = canOperate(user);
@@ -107,19 +108,19 @@ export default function CallbacksPage() {
 
   useEffect(() => { getAssistants().then((r) => setAssistants(r.data)).catch(() => setAssistants([])); }, []);
   const loadHandoffCount = useCallback(() => {
-    Promise.resolve().then(() => getCallbackHandoffCount())
+    Promise.resolve().then(() => getCallbackHandoffCount(agentType ? { agent_type: agentType } : undefined))
       .then((r) => setHandoffCount(r?.data?.open ?? null)).catch(() => setHandoffCount(null));
-  }, []);
+  }, [agentType]);
   const load = useCallback(async () => {
     loadHandoffCount();
     try {
-      const res = await getScheduledCalls();
+      const res = await getScheduledCalls(agentType ? { agent_type: agentType } : undefined);
       setCalls(res.data.scheduled_calls);
       setError(null);
     } catch (err) {
       setError(err?.response?.status === 403 ? "You don't have permission" : errorMessage(err, 'Check your connection and try again.'));
     }
-  }, [loadHandoffCount]);
+  }, [loadHandoffCount, agentType]);
   usePolling(load, REFRESH_MS);
 
   const assistantName = useMemo(() => {

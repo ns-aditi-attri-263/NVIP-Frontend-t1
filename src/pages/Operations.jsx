@@ -7,6 +7,7 @@ import { FeatureOff } from '@/components/auth/FeatureRoute';
 import usePolling from '@/hooks/usePolling';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import AppointmentsPage from './Appointments';
+import { WorkspaceRedirect } from './agentWorkspace/workspaceAgents';
 import CallbacksPage from './Callbacks';
 import DoNotCallPage from './DoNotCall';
 import IntentReviewPage from './IntentReview';
@@ -34,17 +35,19 @@ const REFRESH_MS = 30000;
  * user has), and callbacks waiting for a person (open hand-offs).  Scheduled callbacks themselves
  * have no count endpoint (it would mean loading every scheduled call).
  */
-function useWaitingCounts(user) {
+function useWaitingCounts(user, agentType = '') {
   const [counts, setCounts] = useState({});
   const enabled = Boolean(user);
   const operations = Boolean(user) && OPERATIONS_VIEWERS.includes(user.role);
   const load = useCallback(async () => {
     const skip = Promise.resolve(null);
+    // An agent workspace counts only what came from that agent's calls.
+    const agent = agentType ? { agent_type: agentType } : {};
     const [appointments, dnc, intent, handoffs] = await Promise.allSettled([
-      getAppointments({ tab: 'needs_outcome', page_size: 1 }),
-      operations ? getDoNotCallEntries({ source: 'call', reviewed: false }) : skip,
-      operations ? getIntentReviewQueue({ status: 'pending', page_size: 1 }) : skip,
-      operations ? getCallbackHandoffCount() : skip,
+      getAppointments({ tab: 'needs_outcome', page_size: 1, ...agent }),
+      operations ? getDoNotCallEntries({ source: 'call', reviewed: false, ...agent }) : skip,
+      operations ? getIntentReviewQueue({ status: 'pending', page_size: 1, ...agent }) : skip,
+      operations ? getCallbackHandoffCount(agentType ? agent : undefined) : skip,
     ]);
     const value = (result, pick) => (result.status === 'fulfilled' && result.value ? pick(result.value.data) ?? null : null);
     setCounts({
@@ -53,21 +56,23 @@ function useWaitingCounts(user) {
       'intent-review': value(intent, (d) => d?.total),
       callbacks: value(handoffs, (d) => d?.open),
     });
-  }, [operations]);
-  const refresh = usePolling(load, REFRESH_MS, [], { enabled });
+  }, [operations, agentType]);
+  const refresh = usePolling(load, REFRESH_MS, [agentType], { enabled });
   return [counts, refresh];
 }
 
-export default function OperationsPage() {
+/** `basePath`: where its tabs live (/operations, or an agent workspace's operations tab); `agentType` (a workspace):
+ * every screen and count shows only what came from that agent's calls. */
+export default function OperationsPage({ basePath = '/operations', agentType = '' }) {
   const { tab: tabId } = useParams();
   const { user } = useAuth();
-  const [counts, refreshCounts] = useWaitingCounts(user);
+  const [counts, refreshCounts] = useWaitingCounts(user, agentType);
   const tabs = tabsFor(user);
   const tab = OPERATIONS_TABS.find((t) => t.id === tabId);
   if (!tabs.length) return <FeatureOff name="Appointments" />;
-  if (!tab) return <Navigate to={`/operations/${tabs[0].id}`} replace />;
+  if (!tab) return <Navigate to={`${basePath}/${tabs[0].id}`} replace />;
   // A tab only its feature switch hides moves on to the next one; a tab the role can't have is a 403.
-  if (!tabs.includes(tab)) return <Navigate to={roleAllows(tab, user) ? `/operations/${tabs[0].id}` : '/403'} replace />;
+  if (!tabs.includes(tab)) return <Navigate to={roleAllows(tab, user) ? `${basePath}/${tabs[0].id}` : '/403'} replace />;
 
   return (
     <div className="ops space-y-5">
@@ -78,7 +83,7 @@ export default function OperationsPage() {
             const count = counts[t.id];
             return (
               <li key={t.id}>
-                <Link to={`/operations/${t.id}`} aria-current={active ? 'page' : undefined}
+                <Link to={`${basePath}/${t.id}`} aria-current={active ? 'page' : undefined}
                   className={`-mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold ${active ? 'border-[var(--ops-accent)] text-[color:var(--ops-accent-ink)]' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
                   {t.label}
                   {count > 0 && (
@@ -92,10 +97,10 @@ export default function OperationsPage() {
           })}
         </ul>
       </nav>
-      {tab.id === 'appointments' && <AppointmentsPage />}
-      {tab.id === 'callbacks' && <CallbacksPage />}
-      {tab.id === 'do-not-call' && <DoNotCallPage />}
-      {tab.id === 'intent-review' && <IntentReviewPage onReviewed={refreshCounts} />}
+      {tab.id === 'appointments' && <AppointmentsPage agentType={agentType} />}
+      {tab.id === 'callbacks' && <CallbacksPage agentType={agentType} />}
+      {tab.id === 'do-not-call' && <DoNotCallPage agentType={agentType} />}
+      {tab.id === 'intent-review' && <IntentReviewPage onReviewed={refreshCounts} agentType={agentType} />}
     </div>
   );
 }
@@ -111,7 +116,8 @@ export function operationsRoutes() {
   return [
     <Route key="operations" path="/operations" element={<Navigate to={`/operations/${OPERATIONS_TABS[0].id}`} replace />} />,
     // Signed-in users; OperationsPage checks each tab's roles.
-    <Route key="operations-tab" path="/operations/:tab" element={<ProtectedRoute><OperationsPage /></ProtectedRoute>} />,
+    // NEW MODE: an agent workspace's Operations tab (WorkspaceRedirect); LEGACY MODE: this page.
+    <Route key="operations-tab" path="/operations/:tab" element={<WorkspaceRedirect tab="operations" rest={(p) => p.tab}><ProtectedRoute><OperationsPage /></ProtectedRoute></WorkspaceRedirect>} />,
     <Route key="appointments" path="/appointments" element={<MovedTo to="/operations/appointments" />} />,
     <Route key="callbacks" path="/callbacks" element={<MovedTo to="/operations/callbacks" />} />,
     <Route key="do-not-call" path="/do-not-call" element={<MovedTo to="/operations/do-not-call" />} />,

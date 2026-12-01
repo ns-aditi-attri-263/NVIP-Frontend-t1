@@ -66,6 +66,15 @@ export function campaignRefusals(campaign, contacts = [], user = null) {
   return found;
 }
 
+// The Agents page sets up no campaign, so "choose an assistant for this campaign" makes no sense there: its banner says
+// this instead (campaign pages keep REFUSALS' wording).
+const AGENTS_PAGE_WORDING = Object.freeze({
+  shared_assistants_off: {
+    title: 'Shared assistants are turned off for this account',
+    fix: () => ({ label: 'Ask your admin to turn them back on to run calls with these agents.' }),
+  },
+});
+
 // Pause reasons that mean no call of the tenant can be placed until someone fixes the account (Agents-page banner).
 export const ACCOUNT_REFUSALS = Object.freeze(['agent_not_ready', 'no_caller_id', 'shared_assistants_off',
   'call_context_key_not_set', 'call_context_key_weak']);
@@ -93,7 +102,8 @@ export function accountReadiness({ sharedMode, outboundUsable, published, number
   (campaigns || []).forEach((c) => {
     const code = c.pause_reason_code;
     if (c.status === 'paused' && c.paused_by_kind !== 'user' && ACCOUNT_REFUSALS.includes(code)) {
-      add(code, REFUSALS[code].title, REFUSALS[code].fix(user));
+      const wording = AGENTS_PAGE_WORDING[code] || REFUSALS[code];
+      add(code, wording.title, wording.fix(user));
     }
   });
   return issues;

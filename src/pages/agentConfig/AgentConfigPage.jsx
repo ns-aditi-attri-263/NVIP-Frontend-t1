@@ -27,6 +27,8 @@ import { FieldUseProvider } from './fields';
 
 export const AUTOSAVE_MS = 1000;
 const BUILDER_LINK = '/voice_agent?tab=create';
+// Where "back" leads: the Agents page, or (in an agent workspace) that agent's Overview.
+const DEFAULT_BACK = Object.freeze({ to: '/agents', label: 'Agents' });
 
 /** Move focus to the first field with an error (after its step has rendered). */
 function focusField(path) {
@@ -51,7 +53,7 @@ function SaveIndicator({ status, error }) {
 }
 
 /** One agent type's configuration: wizard on first setup, tabs afterwards; drafts autosave; versions on the side. */
-export function AgentConfigEditor({ agentType, user }) {
+export function AgentConfigEditor({ agentType, user, back = DEFAULT_BACK }) {
   const steps = useMemo(() => stepsFor(agentType), [agentType]);
   const [state, setState] = useState('loading'); // loading | ready | error | not_in_plan | disabled
   const [stateMessage, setStateMessage] = useState(null);
@@ -309,15 +311,15 @@ export function AgentConfigEditor({ agentType, user }) {
   // ── Render ──
 
   const label = agentTypeLabel(agentType);
-  if (state === 'loading') return <Framed><div className="space-y-3"><Skeleton className="h-16" /><SkeletonRows rows={4} label="Loading the agent" /></div></Framed>;
-  if (state === 'error') return <Framed><ErrorState message={stateMessage} onRetry={load} /></Framed>;
+  if (state === 'loading') return <Framed back={back}><div className="space-y-3"><Skeleton className="h-16" /><SkeletonRows rows={4} label="Loading the agent" /></div></Framed>;
+  if (state === 'error') return <Framed back={back}><ErrorState message={stateMessage} onRetry={load} /></Framed>;
   if (state === 'disabled') {
-    return <Framed><EmptyState title="Agent configuration isn't enabled for your account" body={stateMessage}
+    return <Framed back={back}><EmptyState title="Agent configuration isn't enabled for your account" body={stateMessage}
       action={<Link className="underline" to={BUILDER_LINK}>Use the Assistant builder</Link>} /></Framed>;
   }
   if (state === 'not_in_plan') {
     return (
-      <Framed>
+      <Framed back={back}>
         <EmptyState title={`${label} isn't in your plan`} body={stateMessage}
           action={canManageBilling(user) ? <Link className="underline" to="/billing">See plans</Link> : 'Ask your Tenant Admin about plans.'} />
       </Framed>
@@ -353,8 +355,8 @@ export function AgentConfigEditor({ agentType, user }) {
     // Full screen (App.js shows no app sidebar here): steps and versions | the step | what the agent will say.
     <div className="ops min-h-screen lg:grid lg:grid-cols-[270px_minmax(0,1fr)_380px]" data-testid="agent-config">
       <aside className="border-b border-border px-5 py-6 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-b-0 lg:border-r">
-        <Link to="/agents" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Agents
+        <Link to={back.to} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {back.label}
         </Link>
         <h1 id="setup-title" tabIndex={-1} className="mt-5 text-xl font-bold tracking-tight focus:outline-none">
           {mode === 'wizard' ? `Set up ${label}` : label}
@@ -470,11 +472,11 @@ export function AgentConfigEditor({ agentType, user }) {
 }
 
 /** A page that is not the editor (a refusal, loading): centred, with the way back (there is no app sidebar here). */
-function Framed({ children }) {
+function Framed({ children, back = DEFAULT_BACK }) {
   return (
     <div className="ops mx-auto max-w-3xl px-5 py-8">
-      <Link to="/agents" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Agents
+      <Link to={back.to} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {back.label}
       </Link>
       <div className="mt-6">{children}</div>
     </div>
@@ -484,6 +486,12 @@ function Framed({ children }) {
 /** /agents/:agentType — gated by agent type, the agent_instances feature and the role. */
 export default function AgentConfigPage() {
   const { agentType: raw } = useParams();
+  return <AgentConfigScreen agentType={raw} />;
+}
+
+/** One agent type's configuration with its gates (agent type, the agent_instances feature, the role); `back` is where
+ * its "back" link leads (an agent workspace passes its Overview). */
+export function AgentConfigScreen({ agentType: raw, back = DEFAULT_BACK }) {
   const agentType = canonicalAgentType(raw);
   const { user } = useAuth();
   let body;
@@ -498,7 +506,7 @@ export default function AgentConfigPage() {
   } else if (!canConfigureAgents(user)) {
     body = <EmptyState title="Managers and Tenant Admins set up agents" action={<Link className="underline" to="/agents">Back to agents</Link>} />;
   } else {
-    return <AgentConfigEditor key={agentType} agentType={agentType} user={user} />;
+    return <AgentConfigEditor key={agentType} agentType={agentType} user={user} back={back} />;
   }
-  return <Framed>{body}</Framed>;
+  return <Framed back={back}>{body}</Framed>;
 }

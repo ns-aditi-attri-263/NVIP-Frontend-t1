@@ -323,7 +323,8 @@ function AppointmentDrawer({ id, onClose, onChanged, zone }) {
   );
 }
 
-export default function AppointmentsPage() {
+/** `agentType` (an agent workspace): only meetings booked on that agent type's calls; the assistant filter is hidden. */
+export default function AppointmentsPage({ agentType = '' }) {
   const { user } = useAuth();
   const zone = useDisplayZone();
   const [params, setParams] = useSearchParams();
@@ -347,7 +348,8 @@ export default function AppointmentsPage() {
   const load = useCallback(async () => {
     const request = { tab, page, page_size: PAGE_SIZE };
     if (query.q.trim()) request.q = query.q.trim();
-    if (query.agent) request.agent = query.agent;
+    if (query.agent && !agentType) request.agent = query.agent;
+    if (agentType) request.agent_type = agentType;
     if (query.campaign) request.campaign = query.campaign;
     if (query.from) request.from = zonedToIso(query.from, '00:00', zone);
     if (query.to) request.to = zonedToIso(query.to, '23:59', zone);
@@ -358,7 +360,7 @@ export default function AppointmentsPage() {
     } catch (err) {
       setError(err?.response?.status === 403 ? "You don't have permission" : errorMessage(err, 'Check your connection and try again.'));
     }
-  }, [tab, page, query, zone]);
+  }, [tab, page, query, zone, agentType]);
   const refresh = usePolling(load, REFRESH_MS, [load]);
 
   const setTab = (id) => { setPage(1); setData(null); setParams((p) => { const next = new URLSearchParams(p); next.set('tab', id); next.delete('open'); return next; }); };
@@ -398,7 +400,7 @@ export default function AppointmentsPage() {
         ))}
       </div>
 
-      <Filters filters={filters} onChange={setFilters} assistants={assistants} campaigns={campaigns} />
+      <Filters filters={filters} onChange={setFilters} assistants={agentType ? null : assistants} campaigns={campaigns} />
 
       {error && <ErrorState message={error} onRetry={load} />}
       {!error && !data && <SkeletonRows rows={6} label="Loading appointments" />}

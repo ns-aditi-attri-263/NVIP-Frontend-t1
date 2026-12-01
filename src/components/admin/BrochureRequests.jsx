@@ -28,7 +28,8 @@ const ACTIONS = {
  * Brochures leads asked for on calls, newest first. Tenant Admins and Managers approve held ones,
  * reject, cancel or resend, each with a reason (kept in the audit log).
  */
-export default function BrochureRequests({ canOperate }) {
+/** `agentType` (an agent workspace): only requests made on that agent's calls. */
+export default function BrochureRequests({ canOperate, agentType = '' }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(null);
@@ -36,14 +37,14 @@ export default function BrochureRequests({ canOperate }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await listBrochureRequests();
+      const res = await listBrochureRequests(agentType ? { agent_type: agentType } : undefined);
       setRows(res?.data || []);
     } catch (e) {
       toast.error(errorList(e, 'Failed to load brochure requests')[0]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [agentType]);
   useEffect(() => { load(); }, [load]);
 
   const act = async (reason) => {
