@@ -1,42 +1,41 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { AlertCircle, CheckCircle2, Plus, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Plus, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import OpsButton from '@/components/ops/OpsButton';
 import { EmptyState } from '@/components/ops/States';
-import ImportLeadsDialog from '@/components/voice/ImportLeadsDialog';
 import { OfferPreview, PreflightProblems } from '@/components/voice/CampaignOfferFields';
 import {
-  CallingConfigFields, CallingWindowFields, DEFAULT_CONFIG, ScheduleWarnings, TimeZoneField, announceCalendarSync,
-  apiErrorMessage, configErrors, tenantTimeZone, timezoneField, useScheduleCheck, validateSettings, withRetryDefaults,
-  zonedToIso,
+  CallingConfigFields, CallingWindowFields, DEFAULT_CONFIG, RETRY_DELAY_FIELDS, ScheduleWarnings, TimeZoneField,
+  announceCalendarSync, apiErrorMessage, configErrors, describeRetryDelays, describeWindow, tenantTimeZone, timezoneField,
+  useScheduleCheck, validateSettings, withRetryDefaults, zonedToIso,
 } from '@/components/voice/CampaignSettingsFields';
-import { CheckChip, LockedRules, Panel, Pill, SetupHeader, StepPills } from '@/components/setup/SetupUi';
+import PreviewPanel from '@/pages/agentConfig/PreviewPanel';
+import { AdvancedCard } from '@/pages/agentConfig/configParts';
+import { CheckChip, LockedRules, Panel } from '@/components/setup/SetupUi';
 import useOfferPreview from '@/hooks/useOfferPreview';
 import { useAuth } from '@/lib/AuthContext';
-import { createVoiceCampaign, getAgentInstance, getAgentInstanceVersion, getAssistants, getCatalogItems, getProspects, previewCampaign } from '@/lib/api';
+import { createVoiceCampaign, getAgentInstance, getAgentInstanceVersion, getAssistants, getCatalogItems, previewCampaign } from '@/lib/api';
 import { toLeadRow } from '@/lib/prospects';
+import { MAX_PER_CAMPAIGN, emptySelection, isSelected, readyCount, selectedCount, selectionBody, withIds } from '@/lib/campaignSelection';
+import { workspacePath } from '@/lib/agentWorkspace';
+import LeadSelectStep, { leadCompany, leadStatus } from './LeadSelectStep';
 import { offerSaveError, preflightProblems, previewBody } from '@/lib/campaignOffer';
 import {
   BRIEF_LIMITS, GOALS, MAX_KEY_POINTS, callingLimitConflicts, campaignBriefFields, emptyBriefForm, goalLabel,
   isOverridden, requiredChecklist,
 } from '@/lib/campaignBrief';
 import { PLATFORM_RULES } from '@/lib/agentInstances';
-import CallPreviewView from '@/components/voice/CallPreview';
 import useCallPreview from '@/hooks/useCallPreview';
 import { agentInstancesAvailable, canCreateCampaigns, isSharedMode } from '@/lib/rbac';
 import { cn } from '@/lib/utils';
 import { ChoiceField, ListField, SelectField, TextField } from '@/pages/agentConfig/fields';
 
-const PAGE = 50;
 const PRIORITIES = [{ value: '', label: 'Normal' }, { value: '3', label: 'Low' }, { value: '8', label: 'High' }];
 
 const leadFirstName = (lead) => lead?.first_name || (lead?.name || '').split(' ')[0] || '';
-const leadCompany = (lead) => lead?.company || lead?.custom_fields?.company || '';
-/** Ready, or why the backend will skip the lead (no phone number). */
-const leadStatus = (lead) => (lead?.phone ? 'ready' : 'no_phone');
 
 /** The agent's published Outbound SDR version: calling limits, default questions and opener (agent instances only). */
 function useAgentDefaults(user) {
@@ -60,130 +59,33 @@ function useAgentDefaults(user) {
   return defaults;
 }
 
-// ── Step 1: select leads ──
+// ── Step 1: select leads (LeadSelectStep.jsx) ──
 
-function LeadPicker({ leads, loading, selected, setSelected, onImported }) {
-  const [search, setSearch] = useState('');
-  const [sources, setSources] = useState(null); // null: every source
-  const [contacted, setContacted] = useState('all');
-  const [shown, setShown] = useState(PAGE);
-  const [importing, setImporting] = useState(false);
-  const allSources = useMemo(() => [...new Set(leads.map((l) => l.source).filter(Boolean))].sort(), [leads]);
+const STEP_LABELS = ['Select leads', 'Configure', 'Review & launch'];
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const now = Date.now();
-    return leads.filter((l) => {
-      if (q && ![l.name, leadCompany(l), l.phone, l.email].some((v) => (v || '').toLowerCase().includes(q))) return false;
-      if (sources && !sources.includes(l.source)) return false;
-      if (contacted !== 'all') {
-        const at = l.contacted_at ? new Date(l.contacted_at).getTime() : null;
-        if (contacted === 'never' && at) return false;
-        if (contacted === 'old' && (!at || now - at < 30 * 864e5)) return false;
-        if (contacted === 'recent' && (!at || now - at >= 30 * 864e5)) return false;
-      }
-      return true;
-    });
-  }, [leads, search, sources, contacted]);
-
-  const chosen = leads.filter((l) => selected.has(l.id));
-  const ready = chosen.filter((l) => leadStatus(l) === 'ready').length;
-  const allShown = filtered.length > 0 && filtered.every((l) => selected.has(l.id));
-  const toggle = (id) => setSelected((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const toggleAll = () => setSelected((cur) => {
-    const next = new Set(cur);
-    filtered.forEach((l) => (allShown ? next.delete(l.id) : next.add(l.id)));
-    return next;
-  });
-  const toggleSource = (source) => setSources((cur) => {
-    const list = cur || allSources;
-    const next = list.includes(source) ? list.filter((s) => s !== source) : [...list, source];
-    return next.length === allSources.length ? null : next;
-  });
-
+/** The compact step indicator: circle + label, thin connectors; a step already reachable can be clicked. */
+function StepIndicator({ current, canGo, onSelect }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-      <Panel title="Find prospects">
-        <label className="block text-sm font-medium">Search
-          <Input className="mt-1" placeholder="Name, company or phone" value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE); }} />
-        </label>
-        {allSources.length > 0 && (
-          <fieldset>
-            <legend className="text-sm font-medium">Source</legend>
-            <div className="mt-2 space-y-2">
-              {allSources.map((source) => (
-                <label key={source} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={!sources || sources.includes(source)}
-                    onChange={() => toggleSource(source)} />
-                  {source}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
-        <SelectField label="Last contacted" value={contacted} onChange={(v) => setContacted(v || 'all')} options={[
-          { value: 'all', label: 'Any time' }, { value: 'never', label: 'Never contacted' },
-          { value: 'recent', label: 'Within 30 days' }, { value: 'old', label: 'More than 30 days ago' },
-        ]} />
-        <div className="border-t border-border pt-4">
-          <OpsButton variant="outline" className="w-full" onClick={() => setImporting(true)}>Upload CSV</OpsButton>
-          <p className="mt-2 text-xs text-muted-foreground">Needs: name and phone. Other columns are optional.</p>
-        </div>
-      </Panel>
-
-      <div className="min-w-0 space-y-4">
-        <Panel>
-          <div className="flex flex-wrap items-baseline justify-between gap-2" role="status" aria-live="polite">
-            <p className="text-lg font-semibold">{chosen.length} prospect{chosen.length === 1 ? '' : 's'} selected</p>
-            <p className="text-sm">
-              <span className="font-semibold text-emerald-600">{ready} ready to call</span>
-              {chosen.length - ready > 0 && <span className="text-muted-foreground"> · {chosen.length - ready} need attention</span>}
-            </p>
-          </div>
-          {chosen.length - ready > 0 && (
-            <div className="ops-tone ops-tone-warn flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-sm">
-              <span><strong>{chosen.length - ready}</strong> have no phone number and will be skipped</span>
-              <Link to="/leads" className="font-semibold underline">Fix in prospects</Link>
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground">Do-not-call numbers and duplicates are removed when the campaign is created.</p>
-        </Panel>
-
-        <div className="overflow-hidden rounded-2xl border border-border bg-card">
-          <div className="overflow-x-auto" role="region" aria-label="Prospects" tabIndex={0}>
-            <table className="w-full min-w-[720px] text-sm">
-              <thead className="border-b border-border text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="w-10 px-4 py-3"><input type="checkbox" aria-label="Select all shown" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={allShown} onChange={toggleAll} /></th>
-                  <th className="px-3 py-3">Name</th><th className="px-3 py-3">Company</th><th className="px-3 py-3">Phone</th>
-                  <th className="px-3 py-3">City</th><th className="px-3 py-3">Source</th><th className="px-3 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading && <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">Loading prospects…</td></tr>}
-                {!loading && filtered.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">No prospects match these filters.</td></tr>}
-                {filtered.slice(0, shown).map((l) => (
-                  <tr key={l.id} className="border-b border-border last:border-0">
-                    <td className="px-4 py-3"><input type="checkbox" aria-label={`Select ${l.name || l.phone}`} className="h-4 w-4 accent-[hsl(var(--primary))]" checked={selected.has(l.id)} onChange={() => toggle(l.id)} /></td>
-                    <td className="px-3 py-3 font-semibold">{l.name || '—'}</td>
-                    <td className="px-3 py-3">{leadCompany(l) || '—'}</td>
-                    <td className="px-3 py-3">{l.phone || <span className="text-amber-600">Missing</span>}</td>
-                    <td className="px-3 py-3">{l.city || '—'}</td>
-                    <td className="px-3 py-3">{l.source || '—'}</td>
-                    <td className="px-3 py-3">{leadStatus(l) === 'ready' ? <Pill tone="good">Ready</Pill> : <Pill tone="warn">No phone</Pill>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm text-muted-foreground">
-            <span>Showing {Math.min(shown, filtered.length)} of {filtered.length}</span>
-            {shown < filtered.length && <button type="button" className="font-semibold text-primary underline" onClick={() => setShown(shown + PAGE)}>Load more</button>}
-          </div>
-        </div>
-      </div>
-      <ImportLeadsDialog open={importing} onOpenChange={setImporting} onImported={onImported} />
-    </div>
+    <ol className="flex flex-wrap items-center gap-2" aria-label="Campaign steps" data-testid="step-indicator">
+      {STEP_LABELS.map((label, i) => {
+        const active = i === current;
+        const done = i < current;
+        return (
+          <li key={label} className="flex items-center gap-2">
+            {i > 0 && <span aria-hidden="true" className="h-px w-6 bg-border" />}
+            <button type="button" onClick={() => onSelect(i)} disabled={!canGo(i)} aria-current={active ? 'step' : undefined}
+              className={cn('inline-flex items-center gap-1.5 text-sm disabled:cursor-not-allowed',
+                active ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+              <span aria-hidden="true" className={cn('grid h-6 w-6 place-items-center rounded-full border text-xs font-semibold',
+                active ? 'border-primary bg-primary text-primary-foreground' : done ? 'border-primary text-primary' : 'border-border')}>
+                {i + 1}
+              </span>
+              {label}
+            </button>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -206,9 +108,33 @@ function useLeadPreview(shape, lead) {
 
 // ── Step 2: configure ──
 
-function PreviewColumn({ form, leads, checklist, assistantId, sharedMode, timeZone, shape }) {
+// The preview's shown/hidden choice for this step, kept for the session (the agent Configuration page has its own).
+export const PREVIEW_KEY = 'nvip.campaignBuilder.preview';
+const SAMPLE_LEAD = '__sample__';
+
+// Where each required field is (configureProblems' keys), what the hint calls it, and the collapsed section holding it.
+export const REQUIRED_FIELDS = {
+  name: { label: 'Campaign name' }, goal: { label: 'Goal of the call' }, assistant: { label: 'Assistant' },
+  callPurpose: { label: 'Why are we calling?' }, offerText: { label: 'Offer', section: 'pitch' },
+  callingWindow: { label: 'Calling hours' }, config: { label: 'Schedule & retries', section: 'schedule' },
+};
+
+const priorityLabel = (priority) => (PRIORITIES.find((p) => p.value === (priority == null ? '' : String(priority)))?.label || 'Normal');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** "Calls Mon–Sun · 9:00–18:00 · Asia/Kolkata (agent's hours)". */
+function hoursLine(window, timeZone, agentWindow) {
+  const same = window && agentWindow && JSON.stringify(window) === JSON.stringify(agentWindow);
+  const zone = timeZone || "your organisation's timezone";
+  return window ? `Calls ${describeWindow(window)} · ${zone}${same ? " (agent's hours)" : ''}`
+    : `Calls any day, any time within your calling bound · ${zone}`;
+}
+
+/** Step 2's preview: the agent Configuration page's panel, fed by this campaign's own preview (POST /api/campaigns/preview,
+ * asked 500 ms after the last edit), for a selected lead or the sample lead (Asha at Sample Traders). */
+function CampaignPreview({ form, settings, leads, count, shape, assistantId, sharedMode, timeZone }) {
   const [leadId, setLeadId] = useState('');
-  const lead = leads.find((l) => String(l.id) === leadId) || leads[0];
+  const lead = leadId === SAMPLE_LEAD ? null : (leads.find((l) => String(l.id) === leadId) || leads[0] || null);
   const server = useLeadPreview(shape, lead);
   const offerOn = form.offer.enabled && Boolean(form.offer.text.trim());
   // Own-assistant tenants: the offer as the old offer builder phrases it (the shared call shows its offer section).
@@ -217,115 +143,166 @@ function PreviewColumn({ form, leads, checklist, assistantId, sharedMode, timeZo
       assistantId, name: form.name.trim(), timeZone }),
     offerOn && Boolean(assistantId) && !sharedMode,
   );
-  // What the form itself still lacks (name, leads...): the server knows only what reaches the call.
-  const formGaps = checklist.filter((i) => !i.done).map((i) => ({ code: i.key, label: i.label }));
-  const facts = [leadCompany(lead), lead?.job_title, lead?.city].filter(Boolean).join(' · ');
+  const top = (
+    <label className="flex items-center gap-2 text-sm text-muted-foreground">Preview with
+      <select className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+        aria-label="Preview with" value={lead ? String(lead.id) : SAMPLE_LEAD} onChange={(e) => setLeadId(e.target.value)}>
+        {leads.slice(0, 50).map((l) => <option key={l.id} value={String(l.id)}>{l.name || l.phone || l.id}</option>)}
+        <option value={SAMPLE_LEAD}>Asha at Sample Traders (sample)</option>
+      </select>
+    </label>
+  );
+  const attempts = settings.config.max_attempts_per_lead;
   return (
-    <aside className="space-y-4 lg:sticky lg:top-4" aria-label="Preview">
-      <Panel title="Live preview" action={leads.length > 1 && (
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">Lead
-          <select className="h-9 max-w-[160px] rounded-lg border border-input bg-background px-2 text-sm text-foreground" value={leadId || String(lead?.id || '')}
-            onChange={(e) => setLeadId(e.target.value)}>
-            {leads.slice(0, 50).map((l) => <option key={l.id} value={String(l.id)}>{l.name || l.phone || l.id}</option>)}
-          </select>
-        </label>
-      )}>
-        <div aria-live="polite" className="space-y-4">
-          <CallPreviewView {...server} extraMissing={formGaps} showPrompt={false} />
-          {!sharedMode && form.offer.enabled && (
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Offer the agent receives</p>
-              {!assistantId ? <p className="text-sm text-muted-foreground">Choose an assistant to see it.</p>
-                : !offerOn ? <p className="text-sm text-muted-foreground">Write the offer to see it.</p>
-                  : error ? <p role="alert" className="text-sm text-red-600">{error}</p>
-                    : offer ? <OfferPreview preview={offer} /> : loading && <p className="text-sm text-muted-foreground">Loading…</p>}
-            </div>
-          )}
-          {lead && (
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">What it knows about {leadFirstName(lead) || 'this lead'}</p>
-              <p className="mt-1 text-sm">{facts || 'Name and phone only.'}</p>
-            </div>
-          )}
+    <PreviewPanel agentType="sdr_outbound" mainState={server} top={top}>
+      <dl className="space-y-1 rounded-xl border border-border px-3 py-2 text-sm" data-testid="campaign-preview-summary">
+        {[['Goal', goalLabel(form.goal)], ['Calling hours', describeWindow(settings.callingWindow)],
+          ['Attempts', `Up to ${attempts} per lead`], ['Featured products', String(form.featuredProductIds.length)],
+          ['Prospects selected', count.toLocaleString()]].map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3"><dt className="text-muted-foreground">{k}</dt><dd className="text-right">{v}</dd></div>
+        ))}
+      </dl>
+      {!sharedMode && form.offer.enabled && (
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Offer the agent receives</p>
+          {!assistantId ? <p className="text-sm text-muted-foreground">Choose an assistant to see it.</p>
+            : !offerOn ? <p className="text-sm text-muted-foreground">Write the offer to see it.</p>
+              : error ? <p role="alert" className="text-sm text-red-600">{error}</p>
+                : offer ? <OfferPreview preview={offer} /> : loading && <p className="text-sm text-muted-foreground">Loading…</p>}
         </div>
-      </Panel>
-      <Panel title="Locked by the platform"><LockedRules rules={PLATFORM_RULES} /></Panel>
-    </aside>
+      )}
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Locked by the platform</p>
+        <div className="mt-1"><LockedRules rules={PLATFORM_RULES} /></div>
+      </div>
+    </PreviewPanel>
+  );
+}
+
+/** The four goals in one row: just the label (its description as a tooltip, and under the chosen one only). */
+function GoalChoice({ value, onChange, error }) {
+  const chosen = GOALS.find((g) => g.value === value);
+  return (
+    <fieldset data-field="goal" tabIndex={-1} className="sm:col-span-2">
+      <legend className="text-sm font-medium">Goal of the call <span aria-hidden="true">*</span></legend>
+      <div role="radiogroup" aria-label="Goal of the call" className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {GOALS.map((g) => (
+          <button key={g.value} type="button" role="radio" aria-checked={value === g.value} title={g.help} onClick={() => onChange(g.value)}
+            className={cn('rounded-lg border px-3 py-2 text-sm font-medium transition-colors',
+              value === g.value ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
+            {g.label}
+          </button>
+        ))}
+      </div>
+      {chosen?.help && <p className="mt-1 text-xs text-muted-foreground" data-testid="goal-help">{chosen.help}</p>}
+      {error && <p role="alert" className="mt-1 text-xs text-red-600">{error}</p>}
+    </fieldset>
   );
 }
 
 function ConfigureStep({ form, setForm, settings, setSettings, assistants, sharedMode, catalog, defaults, errors, limitConflicts }) {
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const setOffer = (patch) => setForm((f) => ({ ...f, offer: { ...f.offer, ...patch } }));
+  const [editingHours, setEditingHours] = useState(false);
+  useEffect(() => { if (errors.callingWindow) setEditingHours(true); }, [errors.callingWindow]);
   const limits = defaults.payload?.calling;
+  const defaultQuestions = defaults.payload?.qualification_questions || [];
   const questions = form.qualification.map((row) => row.text);
   const setQuestions = (list) => set({
     qualification: list.map((text, i) => ({ text, inherited: defaults.payload?.qualification_questions?.[i] ?? null })),
   });
+  // The list is the agent's while it matches it row for row; any change makes it the campaign's own.
+  const custom = form.qualification.length !== defaultQuestions.length
+    || form.qualification.some((row) => row.inherited == null || isOverridden(row));
+  const resetQuestions = () => set({ qualification: defaultQuestions.map((q) => ({ text: q, inherited: q })) });
   const chosen = new Set(form.featuredProductIds);
-  const edited = form.qualification.filter((row) => row.inherited != null && isOverridden(row)).length;
+  const config = settings.config;
+  const filledKeyPoints = form.keyPoints.filter((k) => (k || '').trim()).length;
+  const filledObjections = form.objections.filter((o) => (o.objection || '').trim()).length;
+  const retry = RETRY_DELAY_FIELDS.some(({ key }) => config[key] != null) ? describeRetryDelays(config) : '2–4 h';
+  const oneAssistant = !sharedMode && assistants.length === 1 ? assistants[0] : null;
 
   return (
-    <div className="space-y-5">
-      <Panel title="Campaign basics" subtitle="When it runs and what a successful call looks like.">
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-border bg-card p-5" aria-label="Campaign" data-testid="configure-main">
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="Campaign name" path="name" required maxLength={BRIEF_LIMITS.name} value={form.name}
+          <TextField className="sm:col-span-2" label="Campaign name" path="name" required maxLength={BRIEF_LIMITS.name} value={form.name}
             onChange={(name) => set({ name })} error={errors.name} />
-          <TextField label="How the agent names it" path="spokenName" maxLength={BRIEF_LIMITS.spokenName} value={form.spokenName}
-            onChange={(spokenName) => set({ spokenName })} hint="Spoken on the call, e.g. “our festive bulk-order offer”." />
-        </div>
-        <ChoiceField label="Goal of the call" path="goal" cards value={form.goal} onChange={(goal) => set({ goal })} error={errors.goal}
-          options={GOALS.map((g) => ({ value: g.value, label: g.label, help: g.help }))} />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5" data-field="assistant">
-            <label htmlFor="campaign-assistant" className="text-sm font-medium">Assistant that places the calls <span aria-hidden="true">*</span></label>
-            {sharedMode ? (
-              <div id="campaign-assistant" className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
-                <span className="font-medium">Outbound SDR</span>
-                <span className="ml-2 text-muted-foreground">Platform shared assistant · configured by your platform admin</span>
+          <GoalChoice value={form.goal} onChange={(goal) => set({ goal })} error={errors.goal} />
+          <TextField className="sm:col-span-2" label="Why are we calling?" path="callPurpose" required multiline rows={2}
+            maxLength={BRIEF_LIMITS.callPurpose} counter value={form.callPurpose} onChange={(callPurpose) => set({ callPurpose })}
+            error={errors.callPurpose} />
+          <div className="sm:col-span-2" data-field="featuredProducts">
+            <p className="text-sm font-medium">Products to feature</p>
+            {catalog === null ? <p className="text-sm text-muted-foreground">The catalog could not be loaded.</p>
+              : catalog.length === 0 ? <p className="text-sm text-muted-foreground">Your catalog has no active products.</p> : (
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {catalog.map((item) => (
+                    <CheckChip key={item.id} checked={chosen.has(item.id)} disabled={!chosen.has(item.id) && chosen.size >= BRIEF_LIMITS.products}
+                      onChange={() => set({ featuredProductIds: chosen.has(item.id) ? form.featuredProductIds.filter((x) => x !== item.id) : [...form.featuredProductIds, item.id] })}>
+                      {item.name}
+                    </CheckChip>
+                  ))}
+                </div>
+              )}
+            <p className="mt-1 text-xs text-muted-foreground">The agent leads with these and can still search the full catalog.</p>
+          </div>
+          {/* Calling hours as one line; Edit opens the window controls (with "Only call during set hours") in place. */}
+          <div className="sm:col-span-2" data-field="callingWindow" tabIndex={-1}>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span data-testid="calling-hours-line">{hoursLine(settings.callingWindow, settings.timeZone, limits?.window)}</span>
+              <button type="button" className="font-semibold text-primary hover:underline" aria-expanded={editingHours}
+                onClick={() => setEditingHours((v) => !v)}>{editingHours ? 'Done' : 'Edit'}<span className="sr-only"> calling hours</span></button>
+            </div>
+            {editingHours && (
+              <div className="mt-2">
+                <CallingWindowFields value={settings.callingWindow} onChange={(callingWindow) => setSettings((s) => ({ ...s, callingWindow }))} />
               </div>
-            ) : (
-              <select id="campaign-assistant" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                value={settings.assistantId} aria-invalid={Boolean(errors.assistant)}
-                onChange={(e) => setSettings((s) => ({ ...s, assistantId: e.target.value }))}>
-                <option value="">{assistants.length ? 'Select an assistant' : 'No assistants available'}</option>
-                {assistants.map((a) => <option key={a.vapi_assistant_id} value={a.vapi_assistant_id}>{a.name}</option>)}
-              </select>
             )}
-            {errors.assistant && <p role="alert" className="text-xs text-red-600">{errors.assistant}</p>}
-            {!sharedMode && assistants.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                SDR access is separate from assistant setup. Ask your platform admin to enable Shared assistants (outbound) for your organisation, or add a tenant assistant.
-              </p>
+            {errors.callingWindow && <p role="alert" className="mt-1 text-xs text-red-600">{errors.callingWindow}</p>}
+            {limitConflicts.length > 0 && (
+              <ul role="alert" className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-amber-700" data-testid="hours-conflicts">
+                {limitConflicts.map((c) => <li key={c}>{c}</li>)}
+              </ul>
             )}
           </div>
-          <SelectField label="Priority" path="priority" value={form.priority == null ? '' : String(form.priority)}
-            onChange={(v) => set({ priority: v ? Number(v) : null })} options={PRIORITIES} />
+          {/* One assistant: a line, not a picker. */}
+          <div className="sm:col-span-2" data-field="assistant">
+            {sharedMode ? (
+              <p className="text-sm" id="campaign-assistant">Placed by <span className="font-medium">Outbound SDR</span>
+                <span className="text-muted-foreground"> · platform shared assistant</span></p>
+            ) : oneAssistant ? (
+              <p className="text-sm" id="campaign-assistant">Placed by <span className="font-medium">{oneAssistant.name}</span></p>
+            ) : (
+              <div className="space-y-1.5">
+                <label htmlFor="campaign-assistant" className="text-sm font-medium">Assistant that places the calls <span aria-hidden="true">*</span></label>
+                <select id="campaign-assistant" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:max-w-sm"
+                  value={settings.assistantId} aria-invalid={Boolean(errors.assistant)}
+                  onChange={(e) => setSettings((s) => ({ ...s, assistantId: e.target.value }))}>
+                  <option value="">{assistants.length ? 'Select an assistant' : 'No assistants available'}</option>
+                  {assistants.map((a) => <option key={a.vapi_assistant_id} value={a.vapi_assistant_id}>{a.name}</option>)}
+                </select>
+                {assistants.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    SDR access is separate from assistant setup. Ask your platform admin to enable Shared assistants (outbound) for your organisation, or add a tenant assistant.
+                  </p>
+                )}
+              </div>
+            )}
+            {errors.assistant && <p role="alert" className="text-xs text-red-600">{errors.assistant}</p>}
+          </div>
         </div>
-        <TimeZoneField value={settings.timeZone} onChange={(timeZone) => setSettings((s) => ({ ...s, timeZone }))} />
-        <div data-field="callingWindow" tabIndex={-1}>
-          <CallingWindowFields value={settings.callingWindow} onChange={(callingWindow) => setSettings((s) => ({ ...s, callingWindow }))} />
-          {limits?.window && (
-            <p className="mt-1 text-xs text-muted-foreground" data-testid="agent-limits">
-              Your agent's suggested limits: {limits.window.days.join(', ')} {limits.window.start_time}–{limits.window.end_time}, at most {limits.max_attempts_per_lead} attempts. Not enforced yet.
-            </p>
-          )}
-        </div>
-        {limitConflicts.length > 0 && (
-          <ul role="alert" className="ops-tone ops-tone-warn list-disc space-y-0.5 rounded-xl py-2 pl-8 pr-3 text-sm">
-            {limitConflicts.map((c) => <li key={c}>{c}</li>)}
-          </ul>
-        )}
-        <div data-field="config" tabIndex={-1}>
-          <CallingConfigFields value={settings.config} onChange={(config) => setSettings((s) => ({ ...s, config }))} errors={configErrors(settings.config)} />
-        </div>
-      </Panel>
+      </section>
 
-      <Panel title="What to pitch" subtitle="What the agent says in this campaign. Short and specific works best.">
-        <TextField label="Why are we calling?" path="callPurpose" required multiline maxLength={BRIEF_LIMITS.callPurpose} counter
-          value={form.callPurpose} onChange={(callPurpose) => set({ callPurpose })} error={errors.callPurpose} />
-        <TextField label="Value proposition" path="valueProposition" maxLength={BRIEF_LIMITS.valueProposition}
-          value={form.valueProposition} onChange={(valueProposition) => set({ valueProposition })} />
+      <AdvancedCard title="Pitch details" subtitle={null} testId="section-pitch" errors={errors}
+        paths={['offerText', 'spokenName', 'valueProposition', 'keyPoints', 'objections', 'mustNotSay']}
+        summary={`${plural(filledKeyPoints, 'key point')} · ${plural(filledObjections, 'objection')} · offer ${form.offer.enabled ? 'on' : 'off'}`}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField label="How the agent names it" path="spokenName" maxLength={BRIEF_LIMITS.spokenName} value={form.spokenName}
+            onChange={(spokenName) => set({ spokenName })} hint="Spoken on the call, e.g. “our festive bulk-order offer”." />
+          <TextField label="Value proposition" path="valueProposition" maxLength={BRIEF_LIMITS.valueProposition}
+            value={form.valueProposition} onChange={(valueProposition) => set({ valueProposition })} />
+        </div>
         <ListField label="Key points" path="keyPoints" max={MAX_KEY_POINTS} addLabel="Add a point" maxLength={BRIEF_LIMITS.keyPoint}
           values={form.keyPoints} onChange={(keyPoints) => set({ keyPoints })} />
         <fieldset data-field="objections" tabIndex={-1}>
@@ -354,45 +331,59 @@ function ConfigureStep({ form, setForm, settings, setSettings, assistants, share
         </fieldset>
         <ListField label="Never say" path="mustNotSay" addLabel="Add a phrase" max={BRIEF_LIMITS.mustNotSayItems} maxLength={BRIEF_LIMITS.mustNotSay}
           values={form.mustNotSay} onChange={(mustNotSay) => set({ mustNotSay })} />
-      </Panel>
-
-      <Panel title="Tell leads about an offer" subtitle="When off, the agent mentions no offer or discount."
-        action={<Switch aria-label="Mention an offer on these calls" checked={form.offer.enabled} onCheckedChange={(enabled) => setOffer({ enabled })} />}>
-        {form.offer.enabled ? (
-          <div className="space-y-4">
-            <TextField label="Offer" path="offerText" required maxLength={BRIEF_LIMITS.offerText} value={form.offer.text}
-              onChange={(text) => setOffer({ text })} error={errors.offerText} hint="The agent says it as written." />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField label="Valid until" path="offerValidUntil" type="date" value={form.offer.validUntil}
-                onChange={(validUntil) => setOffer({ validUntil })} />
-              <TextField label="When to mention it" path="whenToMention" maxLength={BRIEF_LIMITS.whenToMention} value={form.offer.whenToMention}
-                onChange={(whenToMention) => setOffer({ whenToMention })} placeholder="Once, after understanding their needs" />
+        <div className="space-y-3 rounded-xl border border-border p-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium">Tell leads about an offer</p>
+              <p className="text-xs text-muted-foreground">When off, the agent mentions no offer or discount.</p>
             </div>
+            <Switch aria-label="Mention an offer on these calls" checked={form.offer.enabled} onCheckedChange={(enabled) => setOffer({ enabled })} />
           </div>
-        ) : form.offer.text ? <p className="text-sm text-muted-foreground">Kept for later: “{form.offer.text}”.</p> : null}
-      </Panel>
-
-      <Panel title="Products to feature" subtitle="The agent leads with these. During the call it can still search your full catalog.">
-        {catalog === null ? <p className="text-sm text-muted-foreground">The catalog could not be loaded.</p>
-          : catalog.length === 0 ? <p className="text-sm text-muted-foreground">Your catalog has no active products.</p> : (
-            <div className="flex flex-wrap gap-2">
-              {catalog.map((item) => (
-                <CheckChip key={item.id} checked={chosen.has(item.id)} disabled={!chosen.has(item.id) && chosen.size >= BRIEF_LIMITS.products}
-                  onChange={() => set({ featuredProductIds: chosen.has(item.id) ? form.featuredProductIds.filter((x) => x !== item.id) : [...form.featuredProductIds, item.id] })}>
-                  {item.name}
-                </CheckChip>
-              ))}
+          {form.offer.enabled ? (
+            <div className="space-y-4">
+              <TextField label="Offer" path="offerText" required maxLength={BRIEF_LIMITS.offerText} value={form.offer.text}
+                onChange={(text) => setOffer({ text })} error={errors.offerText} hint="The agent says it as written." />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField label="Valid until" path="offerValidUntil" type="date" value={form.offer.validUntil}
+                  onChange={(validUntil) => setOffer({ validUntil })} />
+                <TextField label="When to mention it" path="whenToMention" maxLength={BRIEF_LIMITS.whenToMention} value={form.offer.whenToMention}
+                  onChange={(whenToMention) => setOffer({ whenToMention })} placeholder="Once, after understanding their needs" />
+              </div>
             </div>
-          )}
-      </Panel>
+          ) : form.offer.text ? <p className="text-sm text-muted-foreground">Kept for later: “{form.offer.text}”.</p> : null}
+        </div>
+      </AdvancedCard>
 
-      <Panel title="Qualification questions" subtitle="Asked naturally, one at a time. Answers are saved to the lead."
-        badge={defaults.payload ? `From agent defaults${edited ? ` · ${edited} edited` : ''}` : null}>
+      <AdvancedCard title="Qualification questions" subtitle={null} testId="section-qualification" errors={errors} paths={['qualification']}
+        badge={defaults.payload && !custom ? <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-600" data-testid="using-defaults">Using agent defaults</span> : null}
+        summary={defaults.payload ? `${custom ? 'Custom' : 'From agent defaults'} · ${plural(questions.filter((q) => (q || '').trim()).length, 'question')}`
+          : questions.length ? plural(questions.length, 'question') : "The agent's own questions"}>
         <ListField label="Questions the agent asks" path="qualification" reorder max={BRIEF_LIMITS.questions}
           addLabel="Add a question" maxLength={BRIEF_LIMITS.question} values={questions} onChange={setQuestions}
           markers={form.qualification.map((row) => (row.inherited == null ? 'Added' : isOverridden(row) ? 'Edited' : null))}
           hint={defaults.payload ? "Any change makes this list the campaign's own." : "Leave empty to use the agent's own questions."} />
-      </Panel>
+        {defaults.payload && custom && (
+          <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={resetQuestions}>Reset to agent defaults</button>
+        )}
+      </AdvancedCard>
+
+      <AdvancedCard title="Schedule & retries" subtitle={null} testId="section-schedule" paths={['config', 'priority', 'timezone']}
+        errors={errors}
+        summary={`${priorityLabel(form.priority)} priority · ${plural(config.max_attempts_per_lead, 'attempt')} · retry after ${retry}`}>
+        {limits?.window && (
+          <p className="text-xs text-muted-foreground" data-testid="agent-limits">
+            Your agent's suggested limits: {limits.window.days.join(', ')} {limits.window.start_time}–{limits.window.end_time}, at most {limits.max_attempts_per_lead} attempts. Not enforced yet.
+          </p>
+        )}
+        <div className="flex flex-wrap gap-4">
+          <div className="w-40"><SelectField label="Priority" path="priority" value={form.priority == null ? '' : String(form.priority)}
+            onChange={(v) => set({ priority: v ? Number(v) : null })} options={PRIORITIES} /></div>
+          <div className="min-w-[240px] flex-1"><TimeZoneField value={settings.timeZone} onChange={(timeZone) => setSettings((s) => ({ ...s, timeZone }))} /></div>
+        </div>
+        <div data-field="config" tabIndex={-1}>
+          <CallingConfigFields compact value={config} onChange={(next) => setSettings((s) => ({ ...s, config: next }))} errors={configErrors(config)} />
+        </div>
+      </AdvancedCard>
     </div>
   );
 }
@@ -421,17 +412,20 @@ function SampleOpening({ shape, lead, shown }) {
   );
 }
 
-function ReviewStep({ form, settings, leads, checklist, limitConflicts, check, start, setStart, submitting, onSubmit, problems, error, shape }) {
+function ReviewStep({ form, settings, leads, counts, checklist, limitConflicts, check, start, setStart, submitting, onSubmit, problems, error, shape }) {
   const samples = leads.slice(0, 3);
   const [sample, setSample] = useState(0);
   const lead = samples[sample];
-  const ready = leads.filter((l) => leadStatus(l) === 'ready').length;
+  // Step 1's counts (the server's for a filter selection); without them, the rows on hand.
+  const total = counts?.selected ?? leads.length;
+  const ready = counts ? counts.ready : leads.filter((l) => leadStatus(l) === 'ready').length;
   const callWindow = settings.callingWindow;
   return (
     <div className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Campaign" value={form.name || '—'} sub={`Goal: ${goalLabel(form.goal).toLowerCase()}`} />
-        <Stat label="Leads" value={`${ready} ready`} sub={leads.length - ready ? `${leads.length - ready} skipped (no phone)` : 'none skipped'} />
+        <Stat label="Leads" value={ready == null ? `${total} selected` : `${ready} ready`}
+          sub={ready == null ? 'Those without a phone are skipped' : total - ready ? `${total - ready} skipped (no phone)` : 'none skipped'} />
         <Stat label="Calling hours" value={callWindow ? `${callWindow.start_time}–${callWindow.end_time}` : 'Any time in the bound'}
           sub={`${callWindow ? `${callWindow.days.join(', ')} · ` : ''}${settings.timeZone || "Tenant's timezone"}`} />
         <Stat label="Attempts" value={`Up to ${settings.config.max_attempts_per_lead} per lead`} sub={`Concurrency ${settings.config.max_concurrent_calls}`} />
@@ -505,11 +499,17 @@ export default function CampaignBuilderPage() {
   const location = useLocation();
   const defaults = useAgentDefaults(user);
   const [step, setStep] = useState(0);
-  const [allLeads, setAllLeads] = useState([]);
+  // Step 1's selection (lib/campaignSelection) and every prospect row seen, by id (counts and sample leads).
+  const [selection, setSelection] = useState(emptySelection);
+  const [rowsById, setRowsById] = useState(() => new Map());
+  const [pageRows, setPageRows] = useState([]);
+  const rememberRows = (rows) => setRowsById((cur) => {
+    const next = new Map(cur);
+    rows.forEach((row) => { if (!next.get(row.id) || !row.stub) next.set(row.id, row); });
+    return next;
+  });
   const [assistants, setAssistants] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [catalog, setCatalog] = useState([]);
-  const [selected, setSelected] = useState(() => new Set());
   const [form, setForm] = useState(() => emptyBriefForm());
   // A new campaign starts in the tenant's timezone (from /api/auth/me); unknown: none is sent and the backend uses it.
   const [settings, setSettings] = useState({ assistantId: '', timeZone: tenantTimeZone(user), callingWindow: null, config: DEFAULT_CONFIG });
@@ -519,6 +519,14 @@ export default function CampaignBuilderPage() {
   }, [user]);
   const [start, setStart] = useState({ mode: 'now', date: '', time: '' });
   const [errors, setErrors] = useState({});
+  // Step 2's preview: hidden unless shown earlier in this session.
+  const [previewShown, setPreviewShown] = useState(() => {
+    try { return sessionStorage.getItem(PREVIEW_KEY) === 'shown'; } catch { return false; }
+  });
+  const togglePreview = () => setPreviewShown((shown) => {
+    try { sessionStorage.setItem(PREVIEW_KEY, shown ? 'hidden' : 'shown'); } catch { /* storage unavailable */ }
+    return !shown;
+  });
   const [problems, setProblems] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -526,35 +534,13 @@ export default function CampaignBuilderPage() {
     const incoming = location.state?.fromProspecting;
     if (!Array.isArray(incoming) || incoming.length === 0) return;
     const rows = incoming.map(toLeadRow);
-    const ids = new Set(rows.map((row) => row.id));
-    setAllLeads((current) => [...current.filter((row) => !ids.has(row.id)), ...rows]);
-    setSelected((current) => new Set([...current, ...ids]));
+    rememberRows(rows);
+    setSelection((current) => withIds(current, rows.map((row) => row.id)));
     navigate(location.pathname, { replace: true, state: null });
   }, [location.pathname, location.state, navigate]);
 
-  const loadLeads = async () => {
-    const res = await getProspects({ leads_only: true, limit: 1000, include: 'score_summary' });
-    const fetched = (res.data?.prospects || []).map(toLeadRow);
-    setAllLeads((current) => {
-      const byId = new Map(current.map((lead) => [lead.id, lead]));
-      fetched.forEach((lead) => byId.set(lead.id, lead));
-      return [...byId.values()];
-    });
-  };
   useEffect(() => {
-    (async () => {
-      const [leadsRes, assistantsRes] = await Promise.allSettled([
-        getProspects({ leads_only: true, limit: 1000, include: 'score_summary' }), getAssistants(),
-      ]);
-      const fetched = leadsRes.status === 'fulfilled' ? (leadsRes.value.data?.prospects || []).map(toLeadRow) : [];
-      setAllLeads((current) => {
-        const byId = new Map(current.map((lead) => [lead.id, lead]));
-        fetched.forEach((lead) => byId.set(lead.id, lead));
-        return [...byId.values()];
-      });
-      setAssistants(assistantsRes.status === 'fulfilled' ? (assistantsRes.value.data || []) : []);
-      setLoading(false);
-    })();
+    getAssistants().then((r) => setAssistants(r.data || [])).catch(() => setAssistants([]));
     getCatalogItems().then((r) => setCatalog(r.data?.items || [])).catch(() => setCatalog(null));
   }, []);
 
@@ -575,8 +561,13 @@ export default function CampaignBuilderPage() {
     if (check.retryDefaults) setSettings((s) => ({ ...s, config: withRetryDefaults(s.config, check.retryDefaults) }));
   }, [check.retryDefaults]);
 
-  const leads = allLeads.filter((l) => selected.has(l.id));
-  const checklist = requiredChecklist(form, { leadCount: leads.length, assistantId: sharedMode ? 'shared-sdr' : settings.assistantId });
+  // What steps 2 and 3 get: the counts (the server's for a filter selection) and the selected rows on hand, as the
+  // preview's sample leads (an explicit selection: every row; a filter selection: those on the page last shown).
+  const count = selectedCount(selection);
+  const counts = { selected: count, ready: readyCount(selection, rowsById) };
+  const leads = (selection.mode === 'ids' ? [...selection.ids].map((id) => rowsById.get(id)) : pageRows.filter((r) => isSelected(selection, r.id)))
+    .filter((row) => row && !row.stub);
+  const checklist = requiredChecklist(form, { leadCount: count, assistantId: sharedMode ? 'shared-sdr' : settings.assistantId });
   const limitConflicts = callingLimitConflicts({ window: settings.callingWindow, attempts: settings.config.max_attempts_per_lead },
     defaults.payload?.calling);
 
@@ -596,25 +587,31 @@ export default function CampaignBuilderPage() {
     if (!sharedMode && !settings.assistantId) found.assistant = 'Pick the assistant that will make the calls.';
     if (!form.callPurpose.trim()) found.callPurpose = 'Say why the agent is calling.';
     if (form.offer.enabled && !form.offer.text.trim()) found.offerText = 'Write the offer, or turn it off.';
-    const settingsProblem = validateSettings({ window: settings.callingWindow, config: settings.config, timeZone: settings.timeZone,
+    // A calling-window problem points at the hours line (its editor opens); the rest at "Schedule & retries".
+    const windowProblem = validateSettings({ window: settings.callingWindow, config: DEFAULT_CONFIG, zoneRequired: false });
+    if (windowProblem) found.callingWindow = windowProblem;
+    const settingsProblem = validateSettings({ window: null, config: settings.config, timeZone: settings.timeZone,
       zoneRequired: start.mode === 'scheduled' });
     if (settingsProblem) found.config = settingsProblem;
     return found;
   };
-  const block = (found) => {
+  const block = (found, { quiet = false } = {}) => {
     setErrors(found);
     const first = Object.keys(found)[0];
     if (!first) return false;
-    toast.error(found[first]);
+    if (!quiet) toast.error(found[first]);
+    // After the section holding the field (or the hours editor) has opened.
     setTimeout(() => {
+      document.querySelector(`[data-field="${first}"]`)?.scrollIntoView?.({ block: 'center' });
       const el = document.querySelector(`[data-field="${first}"]`);
       const target = el?.matches('input,textarea,select,[tabindex]') ? el : el?.querySelector('input,textarea,select,button');
       target?.focus();
-    }, 0);
+    }, 50);
     return true;
   };
   const goTo = (next) => {
-    if (next > 0 && !leads.length) { toast.error('Select at least one prospect.'); return; }
+    if (next > 0 && !count) { toast.error('Select at least one prospect.'); return; }
+    if (next > 0 && count > MAX_PER_CAMPAIGN) { toast.error(`Up to ${MAX_PER_CAMPAIGN.toLocaleString()} per campaign.`); return; }
     if (next === 2 && block(configureProblems())) { setStep(1); return; }
     setStep(next);
     setTimeout(() => document.getElementById('setup-title')?.focus(), 0);
@@ -641,7 +638,8 @@ export default function CampaignBuilderPage() {
       calling_config: settings.config,
       start: start.mode,
       ...(scheduledAt ? { scheduled_at: scheduledAt } : {}),
-      prospect_ids: leads.map((l) => l.id),
+      // Explicit ids, or the filters + exclusions the server resolves itself (POST /api/campaigns).
+      ...selectionBody(selection),
     };
     setSubmitting(true);
     setProblems(null);
@@ -662,54 +660,71 @@ export default function CampaignBuilderPage() {
 
   const persona = defaults.payload?.persona?.name;
   const title = step === 2 ? 'Review & launch' : step === 1 && form.name.trim() ? form.name.trim() : 'New campaign';
+  const missing = step === 1 ? configureProblems() : {};
+  const firstMissing = Object.keys(missing)[0];
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6" data-testid="campaign-builder">
-      <SetupHeader crumbs={[{ label: 'Campaigns', to: '/voice-campaigns' }, { label: 'New campaign' }]} title={title}
-        aside={defaults.version != null && (
-          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-            Agent: Outbound SDR{persona ? ` · ${persona}` : ''} · v{defaults.version}
-          </span>
-        )} />
-      <StepPills current={step} onSelect={goTo} label="Campaign steps" steps={[
-        { label: 'Select leads', summary: `${leads.length} lead${leads.length === 1 ? '' : 's'}` },
-        { label: 'Configure campaign', summary: 'Configured', disabled: !leads.length },
-        { label: 'Review & launch', disabled: !leads.length },
-      ]} />
+    <div className={cn('mx-auto max-w-7xl space-y-6 p-4 sm:p-6', step === 1 && 'pb-0 sm:pb-0')} data-testid="campaign-builder">
+      <header className="flex flex-wrap items-end justify-between gap-3" data-testid="builder-header">
+        <div className="min-w-0">
+          <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
+            <Link to={workspacePath('sdr_outbound', 'campaigns')} className="hover:text-foreground hover:underline">Campaigns</Link>
+            <span aria-hidden="true"> / </span><span>New campaign</span>
+          </nav>
+          <h1 id="setup-title" tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight focus:outline-none">{title}</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <StepIndicator current={step} onSelect={goTo} canGo={(i) => i === 0 || (count > 0 && count <= MAX_PER_CAMPAIGN)} />
+          {step === 1 && (
+            <OpsButton variant="outline" size="sm" aria-pressed={previewShown} onClick={togglePreview}>
+              {previewShown ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+              {previewShown ? 'Hide preview' : 'Show preview'}
+            </OpsButton>
+          )}
+        </div>
+      </header>
 
       {step === 0 && (
+        <LeadSelectStep selection={selection} setSelection={setSelection} rowsById={rowsById} rememberRows={rememberRows}
+          onPageRows={setPageRows} onContinue={() => goTo(1)}
+          agentLabel={`Agent: Outbound SDR${persona ? ` · ${persona}` : ''}${defaults.version != null ? ` · v${defaults.version}` : ''}`} />
+      )}
+
+      {step === 1 && (
         <>
-          <LeadPicker leads={allLeads} loading={loading} selected={selected} setSelected={setSelected}
-            onImported={async (result) => {
-              await loadLeads();
-              const ids = result?.prospect_ids || [];
-              if (ids.length) setSelected((cur) => new Set([...cur, ...ids]));
-            }} />
-          <div className="flex justify-end">
-            <OpsButton variant="primary" disabled={!leads.length} onClick={() => goTo(1)}>Next: Configure campaign</OpsButton>
+          <div className={cn('grid gap-6', previewShown && 'lg:grid-cols-[minmax(0,1fr)_300px]')}>
+            <div className="min-w-0">
+              <ConfigureStep form={form} setForm={setForm} settings={settings} setSettings={setSettings} assistants={callable} sharedMode={sharedMode}
+                catalog={catalog} defaults={defaults} errors={errors} limitConflicts={limitConflicts} />
+            </div>
+            {previewShown && (
+              <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start" data-testid="campaign-preview">
+                <CampaignPreview form={form} settings={settings} leads={leads} count={count} shape={shape}
+                  assistantId={settings.assistantId} sharedMode={sharedMode} timeZone={settings.timeZone.trim()} />
+              </aside>
+            )}
+          </div>
+          {/* Sticky footer: back, the selection, and Continue (disabled while a required field is empty). */}
+          <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6"
+            data-testid="configure-footer">
+            <OpsButton variant="outline" onClick={() => goTo(0)}>← Back to leads</OpsButton>
+            <span className="text-sm text-muted-foreground">{count.toLocaleString()} prospect{count === 1 ? '' : 's'} selected</span>
+            <div className="ml-auto flex flex-wrap items-center gap-3">
+              {firstMissing && (
+                <button type="button" className="text-sm text-amber-700 hover:underline" data-testid="first-missing"
+                  onClick={() => block({ [firstMissing]: missing[firstMissing] }, { quiet: true })}>
+                  Missing: {REQUIRED_FIELDS[firstMissing]?.label || firstMissing}
+                </button>
+              )}
+              <OpsButton variant="primary" disabled={Boolean(firstMissing)} onClick={() => goTo(2)}>Continue to review →</OpsButton>
+            </div>
           </div>
         </>
       )}
 
-      {step === 1 && (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="min-w-0 space-y-5">
-            <ConfigureStep form={form} setForm={setForm} settings={settings} setSettings={setSettings} assistants={callable} sharedMode={sharedMode}
-              catalog={catalog} defaults={defaults} errors={errors} limitConflicts={limitConflicts} />
-            <div className="flex flex-wrap justify-between gap-2">
-              <OpsButton variant="outline" onClick={() => goTo(0)}>Back</OpsButton>
-              <OpsButton variant="primary" onClick={() => goTo(2)}>Next: Review and launch</OpsButton>
-            </div>
-          </div>
-          <PreviewColumn form={form} leads={leads} checklist={checklist} shape={shape}
-            assistantId={settings.assistantId} sharedMode={sharedMode} timeZone={settings.timeZone.trim()} />
-        </div>
-      )}
-
       {step === 2 && (
         <>
-          <ReviewStep form={form} settings={settings} leads={leads} checklist={checklist} shape={shape}
+          <ReviewStep form={form} settings={settings} leads={leads} counts={counts} checklist={checklist} shape={shape}
             limitConflicts={limitConflicts} check={check} start={start} setStart={setStart} submitting={submitting}
             onSubmit={submit} problems={problems} error={errors.scheduledAt} />
           <OpsButton variant="outline" onClick={() => goTo(1)}>Back</OpsButton>

@@ -39,7 +39,9 @@ function Row({ label, children }) {
 }
 
 /** The opening line, what goes with the call, the checklist and the server's warnings. */
-export default function CallPreviewView({ preview, loading, error, title = 'Opening line', showPrompt = true, extraMissing = [] }) {
+/** `showChecklist={false}`: the page shows what is missing elsewhere (the agent configuration's paused-calls bar). */
+export default function CallPreviewView({ preview, loading, error, title = 'Opening line', showPrompt = true, extraMissing = [],
+  showChecklist = true }) {
   if (error) return <p role="alert" className="text-sm text-red-600">{error}</p>;
   if (!preview) return <p className="text-sm text-muted-foreground" aria-live="polite">{loading ? 'Loading the preview…' : 'No preview yet.'}</p>;
   const settings = preview.call_settings || {};
@@ -70,7 +72,7 @@ export default function CallPreviewView({ preview, loading, error, title = 'Open
           <Row label="Caller ID">{preview.caller_id?.number || { tenant_number: 'Your number', platform: "Platform's number" }[preview.caller_id?.source] || 'None'}</Row>
         </dl>
       )}
-      <MissingChecklist items={preview.missing_required} extra={extraMissing} />
+      {showChecklist && <MissingChecklist items={preview.missing_required} extra={extraMissing} />}
       {(preview.warnings || []).length > 0 && (
         <ul className="space-y-1 text-xs text-muted-foreground" data-testid="preview-warnings">
           {preview.warnings.map((w) => <li key={w}>{w}</li>)}

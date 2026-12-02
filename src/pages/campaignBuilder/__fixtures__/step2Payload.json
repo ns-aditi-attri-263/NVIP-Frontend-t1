@@ -1,0 +1,60 @@
+{
+  "goal": "send_brochure",
+  "priority": 8,
+  "brief": {
+    "spoken_name": "our festive bulk-order offer",
+    "call_purpose": "You asked about bulk linen.",
+    "value_proposition": "Mill prices",
+    "key_points": [
+      "Free samples"
+    ],
+    "objections": [
+      {
+        "objection": "Too costly",
+        "answer": "Mill prices"
+      }
+    ],
+    "must_not_say": [
+      "guarantee"
+    ],
+    "offer": {
+      "enabled": true,
+      "text": "10% off first order",
+      "valid_until": null,
+      "when_to_mention": null
+    },
+    "featured_product_ids": [
+      "cat-2"
+    ],
+    "qualification_overrides": []
+  },
+  "name": "Diwali bulk orders",
+  "description": "You asked about bulk linen.",
+  "assistant_id": "va-1",
+  "timezone": "Asia/Kolkata",
+  "calling_window": {
+    "days": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat"
+    ],
+    "start_time": "10:00",
+    "end_time": "19:00"
+  },
+  "calling_config": {
+    "max_concurrent_calls": 4,
+    "max_attempts_per_lead": 2,
+    "retry_on": [
+      "no_answer",
+      "busy",
+      "failed"
+    ]
+  },
+  "start": "now",
+  "prospect_ids": [
+    "p-1"
+  ]
+}

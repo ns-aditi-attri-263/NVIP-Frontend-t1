@@ -157,7 +157,8 @@ function WorkspaceSidebar({ agentType, tabs, activeTab, header, otherType, count
   );
 }
 
-function WorkspaceTopBar({ agentType, tab }) {
+/** The workspace's top bar: the search and notifications (no breadcrumb: the sidebar already says where you are). */
+function WorkspaceTopBar({ agentType }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const name = agentTypeLabel(agentType);
@@ -167,16 +168,7 @@ function WorkspaceTopBar({ agentType, tab }) {
     navigate(`${workspacePath(agentType, 'call-logs')}${text ? `?search=${encodeURIComponent(text)}` : ''}`);
   };
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-3" data-testid="workspace-topbar">
-      <nav aria-label="Breadcrumb">
-        <ol className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <li><Link to="/agents" className="hover:text-foreground">Agents</Link></li>
-          <li aria-hidden="true">/</li>
-          <li><Link to={workspacePath(agentType, 'overview')} className="hover:text-foreground">{name}</Link></li>
-          <li aria-hidden="true">/</li>
-          <li aria-current="page" className="font-semibold text-foreground">{tab.label}</li>
-        </ol>
-      </nav>
+    <div className="flex flex-wrap items-center justify-end gap-3 border-b border-border px-6 py-3" data-testid="workspace-topbar">
       <div className="flex items-center gap-3">
       <form role="search" onSubmit={submit} className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -231,6 +223,13 @@ function TabContent({ agentType, tabId }) {
           <Route path="*" element={<Navigate to={base} replace />} />
         </Routes>
       );
+    case 'configuration':
+      // Inside the workspace: the agent's sidebar stays; the page has its own header, tabs and preview.
+      return (
+        <RequirePermission perm={PERMISSIONS.AGENTS_VIEW}>
+          <AgentConfigScreen agentType={agentType} back={{ to: workspacePath(agentType, 'overview'), label: agentTypeLabel(agentType) }} />
+        </RequirePermission>
+      );
     case 'catalog':
       return <FeatureRoute features={['product_catalog']} name="Catalog"><CatalogPage /></FeatureRoute>;
     default:
@@ -250,16 +249,6 @@ export default function AgentWorkspace({ agentType, tabId }) {
   if (!tab) return <Navigate to={workspacePath(agentType, 'overview')} replace />;
 
   const name = agentTypeLabel(agentType);
-  if (tab.id === 'configuration') {
-    // The editor is full screen (its own steps column and preview); its back link returns to this agent.
-    return (
-      <div className="min-h-screen bg-background">
-        <RequirePermission perm={PERMISSIONS.AGENTS_VIEW}>
-          <AgentConfigScreen agentType={agentType} back={{ to: workspacePath(agentType, 'overview'), label: name }} />
-        </RequirePermission>
-      </div>
-    );
-  }
 
   const unavailable = Array.isArray(types) && !types.includes(agentType);
   const otherType = (types || []).find((t) => t !== agentType && slugForType(t));
@@ -267,7 +256,7 @@ export default function AgentWorkspace({ agentType, tabId }) {
     <div className="app-shell-row bg-background" data-testid="agent-workspace" data-agent={slugForType(agentType)}>
       <WorkspaceSidebar agentType={agentType} tabs={tabs} activeTab={tab.id} header={header} otherType={otherType} counts={counts} />
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <WorkspaceTopBar agentType={agentType} tab={tab} />
+        <WorkspaceTopBar agentType={agentType} />
         <div className="page-content">
           {unavailable ? (
             <div className="mx-auto max-w-xl py-12 text-center" role="alert">

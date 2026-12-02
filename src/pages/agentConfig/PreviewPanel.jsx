@@ -11,27 +11,34 @@ function ServerPreview({ agentType, versionNumber, refreshKey, title, sampleLead
   const body = { version_n: versionNumber, ...(sampleLead ? { sample_lead: sampleLead } : {}) };
   const state = useCallPreview(() => previewAgentInstance(agentType, body),
     `${agentType}:${versionNumber}:${refreshKey}:${sampleLead ? 'known' : 'new'}`, { enabled: versionNumber != null });
-  return <CallPreviewView {...state} title={title} />;
+  return <CallPreviewView {...state} title={title} showChecklist={false} />;
 }
 
-export default function PreviewPanel({ agentType, versionNumber, refreshKey, versionLabel }) {
+/** `mainState`: the page's own preview of the version (it also drives the paused-calls bar), shown here as it is;
+ * without it the panel asks for one. What is missing shows in the page's bar, not here. */
+export default function PreviewPanel({ agentType, versionNumber, refreshKey, versionLabel, mainState, top = null, children = null }) {
+  const main = (title) => (mainState
+    ? <CallPreviewView {...mainState} title={title} showChecklist={false} />
+    : <ServerPreview agentType={agentType} versionNumber={versionNumber} refreshKey={refreshKey} title={title} />);
   return (
     <div className="space-y-5" data-testid="agent-preview">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-lg font-bold">What the agent will say</h2>
+        <h2 className="text-base font-bold">What the agent will say</h2>
         {versionLabel && <span className="text-sm text-muted-foreground">{versionLabel}</span>}
       </div>
-      {versionNumber == null ? (
+      {top}
+      {versionNumber == null && !mainState ? (
         <p className="text-sm text-muted-foreground">Start setup to see how calls will sound.</p>
       ) : agentType === 'sdr_inbound' ? (
         <>
-          <ServerPreview agentType={agentType} versionNumber={versionNumber} refreshKey={refreshKey} title="New caller" />
+          {main('New caller')}
           <ServerPreview agentType={agentType} versionNumber={versionNumber} refreshKey={refreshKey}
             title="Known caller (sample)" sampleLead={KNOWN_CALLER_SAMPLE} />
         </>
       ) : (
-        <ServerPreview agentType={agentType} versionNumber={versionNumber} refreshKey={refreshKey} title="Opening line" />
+        main('Opening line')
       )}
+      {children}
     </div>
   );
 }

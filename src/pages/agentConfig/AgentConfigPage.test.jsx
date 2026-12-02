@@ -196,6 +196,7 @@ describe('publishing', () => {
 
   test('version history: gaps in the numbers are fine; author names come from the API', async () => {
     renderEditor(admin);
+    await userEvent.click(await screen.findByRole('button', { name: /Versions/ }));  // the header's dropdown
     // The compact list: the open draft is "Editing", the published version "Live"; while a draft is open an older
     // version cannot be restored, so it shows as superseded.
     expect(await screen.findByTestId('version-5')).toHaveTextContent('Draft 5');
@@ -248,47 +249,38 @@ describe('feature gating', () => {
     api.createAgentInstanceDraft.mockRejectedValue({ response: { status: 409, data: { detail: 'This agent already has an open draft' } } });
     renderEditor(admin);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit configuration' }));
+    expect(await screen.findByTestId('config-state')).toHaveTextContent('Draft 5 · from v2');
+    await userEvent.click(screen.getByRole('button', { name: /Versions/ }));
     expect(await screen.findByRole('button', { name: 'Discard draft' })).toBeInTheDocument();
-    expect(screen.getByText(/Editing draft 5 \(from v2\)/)).toBeInTheDocument();
   });
 });
 
-describe('product catalog (step 2)', () => {
-  const ITEMS = [1, 2, 3, 4, 5].map((n) => ({ id: `p-${n}`, name: `Model ${n}`, category: 'SUV', price: n * 1000000, active: true }));
+describe('product catalog', () => {
+  const ITEMS = [1, 2, 3].map((n) => ({ id: `p-${n}`, name: `Model ${n}`, category: 'SUV', price: n * 1000000, active: true }));
 
-  test('outbound: the price note, the count, the first three products with prices, then all of them', async () => {
-    api.getCatalogItems.mockResolvedValue({ data: { items: [...ITEMS, { id: 'old', name: 'Retired', price: 1, active: false }] } });
+  test('it is not a configuration tab any more (it lives in the agent sidebar)', async () => {
     renderEditor(admin);
-    await userEvent.click(await screen.findByRole('button', { name: 'Product catalog' }));
-    expect(screen.getByTestId('catalog-price-note')).toHaveTextContent('Prices always come from your catalog');
-    const card = await screen.findByTestId('catalog-products');
-    await waitFor(() => expect(card).toHaveTextContent('5 active products'));
-    expect(card).toHaveTextContent('You pick which ones to feature in each campaign.');
-    expect(screen.getByRole('link', { name: /Manage catalog/ })).toHaveAttribute('href', '/catalog');
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 3);
-    expect(card).toHaveTextContent('₹10,00,000');
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Show all 5' }));
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 5);
-    expect(card).not.toHaveTextContent('Retired');
-    expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument();
+    await screen.findByTestId('config-tab-business');
+    expect(screen.queryByTestId('config-tab-catalog')).not.toBeInTheDocument();
   });
 
-  test('inbound: products are ticked as featured', async () => {
+  test('inbound: featured products are ticked in Inbound calls → Advanced', async () => {
     api.getCatalogItems.mockResolvedValue({ data: { items: ITEMS } });
     renderWithAuth(<AgentConfigEditor agentType="sdr_inbound" user={admin} />, { user: admin });
-    await userEvent.click(await screen.findByRole('button', { name: 'Product catalog' }));
-    const box = await screen.findByRole('checkbox', { name: 'Feature Model 1' });
+    await userEvent.click(await screen.findByTestId('config-tab-inbound'));
+    const advanced = screen.getByTestId('advanced-inbound');
+    expect(advanced).not.toHaveAttribute('open');  // closed by default
+    const box = await within(advanced).findByRole('checkbox', { name: 'Feature Model 1', hidden: true });
+    await userEvent.click(within(advanced).getByText('Advanced · optional'));
     await userEvent.click(box);
     expect(box).toBeChecked();
-    expect(screen.getByTestId('catalog-products')).toHaveTextContent('1 featured');
   });
 });
 
 describe('business details (step 1)', () => {
   const openBusiness = async (user) => {
     renderEditor(user);
-    await userEvent.click(await screen.findByRole('button', { name: 'Business details' }));
+    await userEvent.click(await screen.findByTestId('config-tab-business'));
   };
 
   test('a Tenant Admin edits and saves the profile; who changed it last is shown', async () => {
@@ -296,7 +288,7 @@ describe('business details (step 1)', () => {
       updated_at: at, updated_by_name: 'Tara Admin' } });
     await openBusiness(admin);
     expect(screen.getByTestId('agent-config')).toHaveClass('ops');
-    expect(await screen.findByTestId('business-updated')).toHaveTextContent('by Tara Admin');
+    expect(await screen.findByTestId('last-changed')).toHaveTextContent('Last changed by Tara Admin ·');
     const name = screen.getByLabelText('Company name');
     expect(screen.getByRole('button', { name: 'Save business details' })).toBeInTheDocument();
     await waitFor(() => expect(name).toHaveValue('Acme Motors'));
@@ -306,7 +298,7 @@ describe('business details (step 1)', () => {
     await waitFor(() => expect(api.updateBusinessProfile).toHaveBeenCalledWith(expect.objectContaining({ company_name: 'Apex Motors' })));
   });
 
-  test('edits are saved when the user moves on without pressing Save; a refused save stays on the step', async () => {
+  test('edits are saved when the user moves to another tab without pressing Save; a refused save stays on the tab', async () => {
     api.updateBusinessProfile
       .mockRejectedValueOnce({ response: { status: 422, data: { detail: 'Invalid website' } } })
       .mockResolvedValue({ data: { company_name: 'Apex Motors', locations: [], source: 'api', updated_at: at } });
@@ -317,22 +309,22 @@ describe('business details (step 1)', () => {
     await userEvent.clear(name);
     await userEvent.type(name, 'Apex Motors');
     expect(screen.getByTestId('business-unsaved')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^Next:/ }));
+    await userEvent.click(screen.getByTestId('config-tab-identity'));
     await waitFor(() => expect(api.updateBusinessProfile).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText('Company name')).toHaveValue('Apex Motors'); // refused: still here, edits kept
-    await userEvent.click(screen.getByRole('button', { name: /^Next:/ }));
+    await userEvent.click(screen.getByTestId('config-tab-identity'));
     await waitFor(() => expect(api.updateBusinessProfile).toHaveBeenLastCalledWith(expect.objectContaining({ company_name: 'Apex Motors' })));
     await waitFor(() => expect(screen.queryByLabelText('Company name')).not.toBeInTheDocument());
   });
 
-  test('Save draft also saves unsaved business details', async () => {
+  test('Publish also saves unsaved business details', async () => {
     api.updateBusinessProfile.mockResolvedValue({ data: { company_name: 'Apex Motors', locations: [], source: 'api', updated_at: at } });
     await openBusiness(admin);
     const name = screen.getByLabelText('Company name');
     await waitFor(() => expect(name).toHaveValue('Acme Motors'));
     await userEvent.clear(name);
     await userEvent.type(name, 'Apex Motors');
-    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
     await waitFor(() => expect(api.updateBusinessProfile).toHaveBeenCalledWith(expect.objectContaining({ company_name: 'Apex Motors' })));
   });
 
@@ -344,19 +336,121 @@ describe('business details (step 1)', () => {
   });
 });
 
-describe('full-screen layout', () => {
-  test('steps, versions and the preview of what the agent will say', async () => {
+describe('layout', () => {
+  test('header, tabs, the one-line paused bar and the preview of what the agent will say', async () => {
     renderEditor(admin);
-    expect(await screen.findByRole('link', { name: /Agents/ })).toHaveAttribute('href', '/agents');
-    expect(screen.getByRole('button', { name: 'Business details' })).toBeInTheDocument(); // "1 · " is not read out
+    expect(await screen.findByRole('heading', { name: 'Configuration' })).toBeInTheDocument();
+    expect(screen.getByTestId('config-state')).toHaveTextContent('Draft 5');
+    const tabs = within(screen.getByRole('navigation', { name: 'Configuration' })).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
+    expect(tabs).toEqual(['config-tab-business', 'config-tab-identity', 'config-tab-campaign_defaults', 'config-tab-actions',
+      'config-tab-rules', 'config-tab-review']);
+    // No inner steps column, no "viewing the live version" box, no Next.
+    expect(screen.queryByText(/You are viewing the live version/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Next:/ })).not.toBeInTheDocument();
     const preview = screen.getByTestId('agent-preview');
     expect(preview).toHaveTextContent('What the agent will say');
-    expect(preview).toHaveTextContent('Draft 5');
-    // The server's preview of the open draft, shown as it came: opener, settings, checklist, warnings.
     await waitFor(() => expect(api.previewAgentInstance).toHaveBeenCalledWith('sdr_outbound', { version_n: 5 }), { timeout: 2000 });
     expect(await within(preview).findByText('“Hi Asha, this is Riya from Acme Motors. Is now a good time?”')).toBeInTheDocument();
     expect(within(preview).getByText('8 min')).toBeInTheDocument();
-    expect(within(preview).getByText(/The agent is missing details every call needs: call_purpose/)).toBeInTheDocument();
     expect(within(preview).getByText('Sample lead: Asha at Sample Traders (made up).')).toBeInTheDocument();
+    // What is missing is no longer a box in the panel: one amber line under the tabs, with the tab that fixes it.
+    expect(within(preview).queryByTestId('required-checklist')).not.toBeInTheDocument();
+    const bar = await screen.findByTestId('paused-bar');
+    expect(bar).toHaveTextContent('Calls are paused: The agent is missing details every call needs (call_purpose), then publish.');
+    await userEvent.click(within(bar).getByRole('button', { name: 'Fix in Agent identity →' }));
+    expect(screen.getByTestId('config-tab-identity')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('config-tab-identity')).toHaveAttribute('data-state', 'missing');
+    expect(screen.getByTestId('config-tab-business')).toHaveAttribute('data-state', 'complete');
+  });
+
+  test('the preview can be hidden; the choice is kept for the session', async () => {
+    sessionStorage.clear();
+    const { unmount } = renderEditor(admin);
+    await userEvent.click(await screen.findByRole('button', { name: 'Hide preview' }));
+    expect(screen.queryByTestId('agent-preview')).not.toBeInTheDocument();
+    unmount();
+    renderEditor(admin);
+    expect(await screen.findByRole('button', { name: 'Show preview' })).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-preview')).not.toBeInTheDocument();
+    sessionStorage.clear();
+  });
+});
+
+describe('tab completeness and Advanced', () => {
+  test('a tab with a field publishing refuses gets the amber dot; the others a tick', async () => {
+    api.getAgentInstanceVersion.mockImplementation((type, n) => Promise.resolve({ data: { ...VERSIONS[n], created_at: at,
+      payload: n === 5 ? payload({ persona: { name: '', gender: 'female' } }) : VERSIONS[n].payload } }));
+    renderEditor(admin);
+    await waitFor(() => expect(screen.getByTestId('config-tab-identity')).toHaveAttribute('data-state', 'missing'));
+    expect(screen.getByTestId('config-tab-campaign_defaults')).toHaveAttribute('data-state', 'complete');
+    await userEvent.click(screen.getByTestId('config-tab-review'));
+    expect(screen.getByTestId('review-identity')).toHaveTextContent('Give the agent a name');
+    expect(screen.getByTestId('review-campaign_defaults')).toHaveTextContent('Ready');
+    expect(within(screen.getByTestId('agent-config')).getAllByRole('button', { name: 'Publish' }).at(-1)).toBeDisabled();
+  });
+
+  test('Advanced is closed by default and opens by itself when a field inside it has an error', async () => {
+    api.updateAgentInstanceDraft.mockRejectedValue({ response: { status: 422, data: { detail: [
+      { loc: ['body', 'payload', 'call_behaviour', 'max_duration_seconds'], msg: 'between 60 and 1800' }] } } });
+    renderEditor(admin);
+    await userEvent.click(await screen.findByTestId('config-tab-identity'));
+    const advanced = screen.getByTestId('advanced-identity');
+    expect(advanced).not.toHaveAttribute('open');
+    await userEvent.type(screen.getByLabelText(/^Agent name/), 'x');
+    await waitFor(() => expect(api.updateAgentInstanceDraft).toHaveBeenCalled(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('advanced-identity')).toHaveAttribute('open'));
+    expect(screen.getByTestId('save-status')).toHaveTextContent("Couldn't save. Retry");
+  });
+
+  test('Reset tab to live asks first, then only that tab takes the live values', async () => {
+    renderEditor(admin);
+    await userEvent.click(await screen.findByTestId('config-tab-identity'));
+    const name = screen.getByLabelText(/^Agent name/);
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Zed');
+    await userEvent.click(screen.getByRole('button', { name: 'Reset tab to live' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset tab' }));
+    await waitFor(() => expect(screen.getByLabelText(/^Agent name/)).toHaveValue(VERSIONS[4].payload.persona.name));
+  });
+});
+
+describe('inbound tabs', () => {
+  test('Inbound calls replaces Campaign defaults; its opening line is the new-caller greeting', async () => {
+    renderWithAuth(<AgentConfigEditor agentType="sdr_inbound" user={admin} />, { user: admin });
+    await screen.findByTestId('config-tab-business');
+    expect(screen.queryByTestId('config-tab-campaign_defaults')).not.toBeInTheDocument();
+    expect(screen.getByTestId('config-tab-inbound')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('config-tab-identity'));
+    expect(screen.queryByTestId('default-call-reason')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Opening line')).toBeInTheDocument();
+    expect(screen.getByLabelText('Greeting for a known caller', { selector: 'textarea' })).toBeInTheDocument();
+  });
+});
+
+describe('Agent identity → Advanced', () => {
+  test('the card has a dropdown arrow that turns when it opens', async () => {
+    renderEditor(admin);
+    await userEvent.click(await screen.findByTestId('config-tab-identity'));
+    const advanced = screen.getByTestId('advanced-identity');
+    const chevron = within(advanced).getByTestId('advanced-chevron');
+    expect(chevron.getAttribute('class')).not.toContain('rotate-180');
+    await userEvent.click(within(advanced).getByText('Advanced · optional'));
+    await waitFor(() => expect(within(advanced).getByTestId('advanced-chevron').getAttribute('class')).toContain('rotate-180'));
+  });
+
+  test('the voice shown is the one calls use for the chosen language and "Speaks as"', async () => {
+    api.previewAgentInstance.mockResolvedValue({ data: { ...SERVER_PREVIEW,
+      call_settings: { ...SERVER_PREVIEW.call_settings, voice: { provider: '11labs', voiceId: 'burt' } } } });
+    renderEditor(admin);
+    await userEvent.click(await screen.findByTestId('config-tab-identity'));
+    await waitFor(() => expect(screen.getByTestId('voice-name')).toHaveTextContent('11labs · burt'), { timeout: 2000 });
+    expect(screen.getByTestId('voice-for')).toHaveTextContent('For English · Male');  // draft 5: English, male
+  });
+
+  test('an empty style field says what applies instead of "Not set"', async () => {
+    renderEditor(admin);
+    await userEvent.click(await screen.findByTestId('config-tab-identity'));
+    expect(within(screen.getByLabelText('Sales approach')).getByRole('option', { name: 'Platform default' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Max call length (seconds)')).toHaveAttribute('placeholder', 'Platform default');
   });
 });

@@ -411,3 +411,13 @@ describe('every tab shows only its agent\'s data', () => {
     await waitFor(() => expect(api.getCallbackHandoffCount).toHaveBeenCalledWith({ agent_type: 'sdr_inbound' }));
   });
 });
+
+describe('top bar', () => {
+  test('no breadcrumb (the sidebar already says where you are); search and notifications stay', async () => {
+    renderWithAuth(<><AppShell /><Where /></>, { user: admin, path: '/agents/outbound-sdr/overview' });
+    const bar = await screen.findByTestId('workspace-topbar');
+    expect(within(bar).queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+    expect(within(bar).queryByText('Overview')).not.toBeInTheDocument();
+    expect(within(bar).getByRole('searchbox')).toBeInTheDocument();
+  });
+});

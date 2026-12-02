@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import * as api from '@/lib/api';
 import { FieldUseProvider, ListField, NOT_USED_NOTE, SelectField, SwitchField, TextField } from '@/pages/agentConfig/fields';
-import { ActionsStep, BehaviourStep, BusinessStep, CampaignDefaultsStep, IdentityStep, InboundStep, fieldPropsFor } from '@/pages/agentConfig/steps';
+import { ActionsStep, BusinessStep, CampaignDefaultsStep, IdentityStep, InboundStep, fieldPropsFor } from '@/pages/agentConfig/steps';
 import { USERS } from '@/test/renderWithAuth';
 
 jest.mock('@/lib/api', () => ({
@@ -53,17 +53,17 @@ describe('the badge comes from the metadata', () => {
     </>, meta);
     expect(badgeOf(screen.getByTestId('list'))).toBe('Not used on calls yet');
     expect(badgeOf(screen.getByTestId('switch'))).toBe('Used on calls');
-    render(<TextField label="Plain" path="tone" value="" />);
+    render(<TextField label="Plain" path="x.list" value="" />);
     expect(screen.getAllByTestId('use-badge')).toHaveLength(2);  // only the two inside the provider
   });
 });
 
 describe('the steps', () => {
-  test('call behaviour: badges on the wired fields; silence is the platform value, read-only', () => {
-    withUse(<BehaviourStep payload={{}} field={field()} platform={{ silence_timeout_seconds: 20 }} />);
+  test('call behaviour (Agent identity → Advanced): badges on the wired fields; silence is the platform value, read-only', () => {
+    withUse(<IdentityStep agentType="sdr_outbound" payload={{}} context={{ languages: [] }} field={field()} platform={{ silence_timeout_seconds: 20 }} />);
     const box = (label) => screen.getByLabelText(label).parentElement;  // the field's own container
     expect(badgeOf(box('Voicemail message'))).toBe('Used on calls');
-    expect(badgeOf(box('Maximum call length (seconds)'))).toBe('Used on calls');
+    expect(badgeOf(box('Max call length (seconds)'))).toBe('Used on calls');
     const silence = screen.getByTestId('silence-timeout');
     expect(silence).toHaveTextContent('20 seconds');
     expect(silence).toHaveTextContent('Set by the platform');
@@ -72,7 +72,7 @@ describe('the steps', () => {
   });
 
   test('silence with no published shared assistant: not set', () => {
-    withUse(<BehaviourStep payload={{}} field={field()} platform={{}} />);
+    withUse(<IdentityStep agentType="sdr_outbound" payload={{}} context={{ languages: [] }} field={field()} platform={{}} />);
     expect(screen.getByTestId('silence-timeout')).toHaveTextContent('Not set');
   });
 
@@ -88,7 +88,8 @@ describe('the steps', () => {
       brochure: { applied_to_calls: false, used_by: [] } } };
     render(<MemoryRouter><BusinessStep context={{ business }} user={USERS.tenant_admin} /></MemoryRouter>);
     expect(badgeOf(screen.getByLabelText('Industry').parentElement)).toBe('Used on calls');
-    const brochure = screen.getByLabelText('Company brochure (link)').parentElement;
+    const brochure = screen.getByLabelText('Brochure link').parentElement;
+    expect(screen.queryByText(/shared/i)).not.toBeInTheDocument();  // tenant-wide data is not labelled as shared
     expect(badgeOf(brochure)).toBe('Not used on calls yet');
     expect(within(brochure).getByText(NOT_USED_NOTE)).toBeInTheDocument();
   });
@@ -133,7 +134,8 @@ describe('limits a call can carry', () => {
 
   test('extra instructions: 600-character field with a counter; a longer saved value warns with its length', () => {
     const long = 'x'.repeat(750);
-    withUse(<BehaviourStep payload={{ guardrails: { custom_instructions: long } }} field={field({ guardrails: { custom_instructions: long } })} platform={{}} />);
+    withUse(<IdentityStep agentType="sdr_outbound" payload={{ guardrails: { custom_instructions: long } }} context={{ languages: [] }}
+      field={field({ guardrails: { custom_instructions: long } })} platform={{}} />);
     expect(screen.getByLabelText('Extra instructions')).toHaveAttribute('maxLength', '600');
     expect(screen.getByText('750/600')).toBeInTheDocument();
     expect(screen.getByTestId('instructions-over')).toHaveTextContent('Calls use only the first 600 characters (now 750)');

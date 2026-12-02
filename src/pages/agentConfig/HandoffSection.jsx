@@ -3,6 +3,7 @@
 // picks the number per call from these targets: the agent never sees or chooses one.
 
 import { useEffect, useState } from 'react';
+import { hoursSummary } from './configParts';
 import { Input } from '@/components/ui/input';
 import { ChoiceField, FieldNotes, SwitchField, TextField, WindowField } from './fields';
 
@@ -57,6 +58,37 @@ function TargetFields({ target, onChange, readOnly, errors = {}, index }) {
   );
 }
 
+/** One transfer number as a table row (priority, label, number, hours); "Edit" opens its fields under it. */
+function TargetRow({ index, target, open, readOnly, error, onToggle, onChange, onRemove }) {
+  return (
+    <>
+      <tr className="border-b border-border last:border-0">
+        <td className="px-3 py-2 tabular-nums">{target.priority || index + 1}</td>
+        <td className="px-3 py-2">{target.label || <span className="text-muted-foreground">No label</span>}</td>
+        <td className="px-3 py-2 tabular-nums">{target.number || <span className="text-amber-700">No number</span>}</td>
+        <td className="px-3 py-2 text-muted-foreground">{hoursSummary(target.hours)}</td>
+        <td className="px-3 py-2 text-right">
+          <button type="button" className="text-xs font-semibold text-primary hover:underline" aria-expanded={open}
+            onClick={onToggle}>{open ? 'Done' : (readOnly ? 'View' : 'Edit')}<span className="sr-only"> number {index + 1}</span></button>
+        </td>
+      </tr>
+      {open && (
+        <tr className="border-b border-border bg-muted/30 last:border-0">
+          <td colSpan={5} className="px-3 py-3">
+            <div className="space-y-2" data-testid={`handoff-target-${index}`}>
+              <TargetFields target={target} index={index} readOnly={readOnly} errors={{ number: error }} onChange={onChange} />
+              <WindowField label="Hours (your organisation's time zone)" path={`handoff.targets.${index}.hours`}
+                value={target.hours || null} readOnly={readOnly} emptyLabel="Any time"
+                onChange={(hours) => onChange({ ...target, hours })} />
+              {!readOnly && <button type="button" className="text-xs text-red-600 underline" onClick={onRemove}>Remove number</button>}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 /** `field(path)` gives {value, onChange, error, ...} for a payload path (steps.jsx fieldPropsFor). */
 export default function HandoffSection({ field, readOnly }) {
   const enabled = field('handoff.enabled');
@@ -69,33 +101,47 @@ export default function HandoffSection({ field, readOnly }) {
   const setTarget = (i, next) => targets.onChange(list.map((t, n) => (n === i ? next : t)));
   const errorFor = (i, key) => field(`handoff.targets.${i}.${key}`).error;
   const mode = afterHours.value || 'callback';
+  // The number being edited (its fields open under its row); a number with an error opens by itself.
+  const [editing, setEditing] = useState(null);
+  const errored = list.findIndex((_, i) => errorFor(i, 'number'));
+  const open = editing ?? (errored >= 0 ? errored : null);
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3" data-testid="handoff-section">
+    <div className="space-y-3" data-testid="handoff-section">
       <SwitchField label="Hand over to a person" path="handoff.enabled" checked={Boolean(enabled.value)} readOnly={readOnly}
         onChange={enabled.onChange} error={enabled.error}
         hint="The agent offers a person when the caller asks, has a complaint or is ready to buy now. NVIP picks the number." />
       {enabled.value && (
         <>
-          <fieldset className="space-y-3" data-field="handoff.targets">
+          <fieldset className="space-y-2" data-field="handoff.targets">
             <legend className="text-sm font-medium">Transfer numbers (first by priority whose hours are open)</legend>
             {list.length === 0 && <p className="text-xs text-amber-700">Add at least one number to publish.</p>}
-            {list.map((target, i) => (
-              <div key={i} className="space-y-2 rounded-md border border-border p-2" data-testid={`handoff-target-${i}`}>
-                <TargetFields target={target} index={i} readOnly={readOnly} errors={{ number: errorFor(i, 'number') }}
-                  onChange={(next) => setTarget(i, next)} />
-                <WindowField label="Hours (your organisation's time zone)" path={`handoff.targets.${i}.hours`}
-                  value={target.hours || null} readOnly={readOnly} emptyLabel="Any time"
-                  onChange={(hours) => setTarget(i, { ...target, hours })} />
-                {!readOnly && (
-                  <button type="button" className="text-xs text-red-600 underline"
-                    onClick={() => targets.onChange(list.filter((_, n) => n !== i))}>Remove number</button>
-                )}
+            {list.length > 0 && (
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full min-w-[520px] text-sm" data-testid="handoff-table">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      <th scope="col" className="px-3 py-2">Priority</th>
+                      <th scope="col" className="px-3 py-2">Label</th>
+                      <th scope="col" className="px-3 py-2">Number</th>
+                      <th scope="col" className="px-3 py-2">Hours</th>
+                      <th scope="col" className="px-3 py-2"><span className="sr-only">Edit</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((target, i) => (
+                      <TargetRow key={i} index={i} target={target} open={open === i} readOnly={readOnly}
+                        error={errorFor(i, 'number')} onToggle={() => setEditing(open === i ? -1 : i)}
+                        onChange={(next) => setTarget(i, next)}
+                        onRemove={() => { targets.onChange(list.filter((_, n) => n !== i)); setEditing(null); }} />
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            )}
             {!readOnly && list.length < MAX_TARGETS && (
-              <button type="button" className="text-sm underline"
-                onClick={() => targets.onChange([...list, { label: '', number: null, priority: list.length + 1, hours: null }])}>
-                Add a number
+              <button type="button" className="text-sm font-medium text-primary hover:underline"
+                onClick={() => { targets.onChange([...list, { label: '', number: null, priority: list.length + 1, hours: null }]); setEditing(list.length); }}>
+                + Add number
               </button>
             )}
             <FieldNotes id="handoff-targets" error={targets.error} path="handoff.targets" />

@@ -69,7 +69,7 @@ const describedBy = (id, { error, hint }) => [hint && `${id}-hint`, error && `${
  * `busy`: marks the control aria-busy while something fills it.
  */
 export function TextField({ label, path, value, onChange, error, conflict, hint, maxLength, multiline = false, counter = false,
-  readOnly = false, placeholder, type = 'text', required = false, className, dir, inputRef, labelExtra, busy = false }) {
+  readOnly = false, placeholder, type = 'text', required = false, className, dir, inputRef, labelExtra, busy = false, rows }) {
   const id = useId();
   const Control = multiline ? Textarea : Input;
   const length = (value || '').length;
@@ -82,10 +82,10 @@ export function TextField({ label, path, value, onChange, error, conflict, hint,
         {counter && maxLength && <span className="text-xs text-muted-foreground" aria-live="polite">{length}/{maxLength}</span>}
       </div>
       <Control id={id} ref={inputRef} dir={dir} aria-busy={busy || undefined} data-field={path} value={value ?? ''}
-        readOnly={readOnly} placeholder={placeholder} type={type}
+        readOnly={readOnly} placeholder={placeholder} type={type} {...(multiline && rows ? { rows } : {})}
         maxLength={maxLength} required={required} aria-invalid={Boolean(error)} aria-describedby={describedBy(id, { error, hint })}
         onChange={(e) => onChange?.(type === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)}
-        className={cn('mt-1', conflict && 'border-amber-500', multiline && 'min-h-[90px]')} />
+        className={cn('mt-1', conflict && 'border-amber-500', multiline && (rows ? 'min-h-0' : 'min-h-[90px]'))} />
       <FieldNotes id={id} error={error} conflict={conflict} hint={hint} path={path} />
     </div>
   );

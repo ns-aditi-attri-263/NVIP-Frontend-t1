@@ -1,4 +1,5 @@
 import { fromOldPitch, goalLabel } from '@/lib/campaignBrief';
+import { cn } from '@/lib/utils';
 
 const Tag = () => <span className="ml-1 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">from old pitch</span>;
 
@@ -19,13 +20,14 @@ export default function CampaignBriefCard({ campaign }) {
       ? `${brief.qualification_overrides.length} of its own` : "The agent's defaults"],
   ].filter(([, , value]) => value != null && value !== '');
   return (
-    <section className="ops-card p-4" data-testid="campaign-brief">
+    // Full width of the overview grid; long values (call purpose) take a whole row, short ones sit two to a row.
+    <section className="ops-card p-4 lg:col-span-3" data-testid="campaign-brief">
       <h3 className="text-sm font-semibold">Brief</h3>
-      <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+      <dl className="mt-3 grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
         {rows.map(([key, label, value]) => (
-          <div key={key} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="break-words">{value}{fromOldPitch(sources, key) && <Tag />}</dd>
+          <div key={key} className={cn('min-w-0', String(value).length > 80 && 'sm:col-span-2')}>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-0.5 break-words">{value}{fromOldPitch(sources, key) && <Tag />}</dd>
           </div>
         ))}
       </dl>

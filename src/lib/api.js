@@ -439,6 +439,19 @@ export const assignAgent = (ref, tenantId, reason) =>
 
 // ── Prospects (the only person record; "leads" are prospects with leads_only=true) ──
 export const getProspects = (params) => api.get('/api/v1/prospects', { params });
+/** One page of prospects for the campaign builder: { page, page_size, search?, sources?: [], last_contacted?,
+ * leads_only } -> { prospects, total, ready_to_call }. `sources` repeats (sources=a&sources=b), as the API takes it. */
+export const getProspectsPage = (params) => {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value == null || value === '') return;
+    if (Array.isArray(value)) value.forEach((v) => query.append(key, v));
+    else query.append(key, String(value));
+  });
+  return api.get('/api/v1/prospects', { params: query });
+};
+// The distinct sources (grouped trimmed and case-insensitively): { sources: [{ value, label, count }] }.
+export const getProspectSources = (params) => api.get('/api/v1/prospects/sources', { params });
 export const getProspect = (id) => api.get(`/api/v1/prospects/${id}`);
 export const createProspect = (data, params) => api.post('/api/v1/prospects', data, { params });
 export const updateProspect = (id, data) => api.patch(`/api/v1/prospects/${id}`, data);

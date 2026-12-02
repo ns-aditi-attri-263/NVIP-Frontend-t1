@@ -181,7 +181,7 @@ export function CallingWindowFields({ value, onChange }) {
           <p className="text-sm font-medium">Only call during set hours</p>
           <p className="text-[11px] text-muted-foreground">Outside these hours the campaign pauses and resumes automatically.</p>
         </div>
-        <Switch checked={enabled} onCheckedChange={(on) => onChange(on ? DEFAULT_WINDOW : null)} />
+        <Switch aria-label="Only call during set hours" checked={enabled} onCheckedChange={(on) => onChange(on ? DEFAULT_WINDOW : null)} />
       </div>
       {enabled && (
         <div className="space-y-3 rounded-lg border border-border p-3">
@@ -216,7 +216,8 @@ export function CallingWindowFields({ value, onChange }) {
   );
 }
 
-export function CallingConfigFields({ value, onChange, errors = {} }) {
+/** `compact`: number inputs about 120 px wide in one row (the campaign builder); without it, the original layout. */
+export function CallingConfigFields({ value, onChange, errors = {}, compact = false }) {
   const config = value || DEFAULT_CONFIG;
   const setNumber = (key) => (e) => onChange({ ...config, [key]: e.target.value === '' ? '' : Number(e.target.value) });
   const fieldError = (key) => errors[key] && <p id={`err-${key}`} className="text-[11px] text-[color:var(--ops-bad,#b42318)]">{errors[key]}</p>;
@@ -228,25 +229,25 @@ export function CallingConfigFields({ value, onChange, errors = {} }) {
   };
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1.5">
+      <div className={compact ? 'flex flex-wrap gap-3' : 'grid grid-cols-2 gap-3'}>
+        <div className={compact ? 'w-[120px] space-y-1.5' : 'space-y-1.5'}>
           <Label>Calls at once</Label>
-          <Input type="number" min={1} max={20} value={config.max_concurrent_calls} onChange={setNumber('max_concurrent_calls')}
+          <Input type="number" min={1} max={20} aria-label="Calls at once" value={config.max_concurrent_calls} onChange={setNumber('max_concurrent_calls')}
             aria-invalid={Boolean(errors.max_concurrent_calls)} aria-describedby={errors.max_concurrent_calls ? 'err-max_concurrent_calls' : undefined} />
           {fieldError('max_concurrent_calls')}
         </div>
-        <div className="space-y-1.5">
+        <div className={compact ? 'w-[120px] space-y-1.5' : 'space-y-1.5'}>
           <Label>Attempts per lead</Label>
-          <Input type="number" min={1} max={10} value={config.max_attempts_per_lead} onChange={setNumber('max_attempts_per_lead')}
+          <Input type="number" min={1} max={10} aria-label="Attempts per lead" value={config.max_attempts_per_lead} onChange={setNumber('max_attempts_per_lead')}
             aria-invalid={Boolean(errors.max_attempts_per_lead)} aria-describedby={errors.max_attempts_per_lead ? 'err-max_attempts_per_lead' : undefined} />
           {fieldError('max_attempts_per_lead')}
         </div>
       </div>
       <fieldset className="space-y-1.5">
         <legend className="text-xs font-medium text-muted-foreground">Wait before retrying (minutes)</legend>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className={compact ? 'flex flex-wrap gap-3' : 'grid grid-cols-1 gap-3 sm:grid-cols-3'}>
           {RETRY_DELAY_FIELDS.map(({ key, label, min, max, hint }) => (
-            <div key={key} className="space-y-1.5">
+            <div key={key} className={compact ? 'w-[150px] space-y-1.5' : 'space-y-1.5'}>
               <label htmlFor={`field-${key}`} className="text-xs font-medium text-muted-foreground">{label}{hint ? ` (${hint})` : ''}</label>
               <Input id={`field-${key}`} type="number" min={min} max={max} value={config[key] ?? ''} onChange={setNumber(key)}
                 placeholder="Tenant default" aria-invalid={Boolean(errors[key])} aria-describedby={errors[key] ? `err-${key}` : undefined} />
